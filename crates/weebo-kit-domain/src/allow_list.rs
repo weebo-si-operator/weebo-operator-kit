@@ -4,7 +4,7 @@
 //! request references, grouped in named dimensions (`"organizations"`,
 //! `"users"`…): an operator with nothing to scope by just leaves them empty.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Debug;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,7 +21,23 @@ pub struct Rule<K> {
     /// Per dimension, the CR names the rule is limited to. A dimension
     /// left out = any.
     pub scopes: BTreeMap<String, Vec<String>>,
+    /// Dimensions whose listed names are patterns ([`pattern_matches`]).
+    /// Empty = every dimension lists exact names: an operator opts in per
+    /// dimension, or `["*"]` would silently mean "anyone" where it meant
+    /// the literal name `*`.
+    pub patterned: BTreeSet<&'static str>,
     pub effect: Effect,
+}
+
+impl<K> Rule<K> {
+    /// Whether the rule's `listed` names of `dimension` cover `name`.
+    fn lists(&self, dimension: &str, listed: &[String], name: &String) -> bool {
+        if self.patterned.contains(dimension) {
+            listed.iter().any(|p| pattern_matches(p, name))
+        } else {
+            listed.contains(name)
+        }
+    }
 }
 
 /// What a namespaced CR asks for: its namespace, kind, and the
@@ -72,10 +88,11 @@ pub fn evaluate<K: PartialEq + Debug>(
         .iter()
         .filter(|r| r.effect == Effect::Deny && applies(r))
     {
-        let hits = rule
-            .scopes
-            .iter()
-            .all(|(dimension, listed)| asked(dimension).iter().any(|a| listed.contains(a)));
+        let hits = rule.scopes.iter().all(|(dimension, listed)| {
+            asked(dimension)
+                .iter()
+                .any(|a| rule.lists(dimension, listed, a))
+        });
         if hits {
             return Decision::Denied(format!(
                 "a Deny rule matches namespace {:?} for {:?}",
@@ -87,9 +104,11 @@ pub fn evaluate<K: PartialEq + Debug>(
     let allowed = rules.iter().any(|r| {
         r.effect == Effect::Allow
             && applies(r)
-            && r.scopes
-                .iter()
-                .all(|(dimension, listed)| asked(dimension).iter().all(|a| listed.contains(a)))
+            && r.scopes.iter().all(|(dimension, listed)| {
+                asked(dimension)
+                    .iter()
+                    .all(|a| r.lists(dimension, listed, a))
+            })
     });
     if allowed {
         return Decision::Allowed;
@@ -122,9 +141,15 @@ pub fn evaluate_policies<K: PartialEq + Debug + Clone>(
 /// A namespace pattern: an exact name, `*`, or a prefix glob such as
 /// `team-*`. The kit's only namespace pattern grammar.
 pub fn namespace_matches(pattern: &str, namespace: &str) -> bool {
+    pattern_matches(pattern, namespace)
+}
+
+/// The same grammar for any name: exact, `*`, or a prefix glob (`x-*`
+/// covers `x-a`, not `x`). Case-sensitive.
+pub fn pattern_matches(pattern: &str, name: &str) -> bool {
     match pattern.strip_suffix('*') {
-        Some(prefix) => namespace.starts_with(prefix),
-        None => pattern == namespace,
+        Some(prefix) => name.starts_with(prefix),
+        None => pattern == name,
     }
 }
 
@@ -145,6 +170,7 @@ mod tests {
             namespaces: ns.iter().map(|s| s.to_string()).collect(),
             kinds: kinds.to_vec(),
             scopes: BTreeMap::new(),
+            patterned: BTreeSet::new(),
             effect,
         }
     }
@@ -279,6 +305,45 @@ mod tests {
             Decision::Denied(_)
         ));
         assert_eq!(evaluate_policies(POLICY, &request, &[]), Decision::Allowed);
+    }
+
+    #[test]
+    fn patterns_only_in_declared_dimensions() {
+        let scoped = |patterned: &[&'static str], effect| {
+            let mut r = rule(&["*"], &[Kind::Repository, Kind::AccessToken], effect);
+            r.scopes.insert("organizations".into(), s(&["x-*"]));
+            r.scopes.insert("users".into(), s(&["*"]));
+            r.patterned = patterned.iter().copied().collect();
+            r
+        };
+        let ask = |rules: &[Rule<Kind>], org: &str, user: &str| {
+            eval(&req("ns", Kind::Repository, &s(&[org]), &s(&[user])), rules)
+        };
+        // Undeclared: `x-*` and `*` are literal names, as before.
+        let literal = [scoped(&[], Effect::Allow)];
+        assert!(matches!(ask(&literal, "x-a", "*"), Decision::Denied(_)));
+        assert_eq!(ask(&literal, "x-*", "*"), Decision::Allowed);
+
+        // Declared for organizations only: `users: ["*"]` stays literal.
+        let orgs = [scoped(&["organizations"], Effect::Allow)];
+        assert_eq!(ask(&orgs, "x-a", "*"), Decision::Allowed);
+        assert!(matches!(ask(&orgs, "x", "*"), Decision::Denied(_)));
+        assert!(matches!(ask(&orgs, "x-A", "admin"), Decision::Denied(_)));
+
+        // A patterned Deny wins over a patterned Allow.
+        let mut allow = rule(&["*"], &[Kind::Repository], Effect::Allow);
+        allow.scopes.insert("organizations".into(), s(&["x-*"]));
+        allow.patterned = BTreeSet::from(["organizations"]);
+        let mut deny = rule(&["*"], &[Kind::Repository], Effect::Deny);
+        deny.scopes
+            .insert("organizations".into(), s(&["x-y", "x-y-*"]));
+        deny.patterned = BTreeSet::from(["organizations"]);
+        let rules = [allow, deny];
+        let ask = |org: &str| eval(&req("ns", Kind::Repository, &s(&[org]), &[]), &rules);
+        assert_eq!(ask("x-a"), Decision::Allowed);
+        assert!(matches!(ask("x-y"), Decision::Denied(_)));
+        assert!(matches!(ask("x-y-z"), Decision::Denied(_)));
+        assert_eq!(ask("x-yz"), Decision::Allowed);
     }
 
     #[test]

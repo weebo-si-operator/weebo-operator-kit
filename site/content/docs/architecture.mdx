@@ -41,7 +41,9 @@ Pure building blocks.
 - **`allow_list`**: the engine behind every `*NamespacePolicy` —
   `Rule<K>`, `Request<K>`, `evaluate`, `evaluate_policies` (merges the
   rules of every policy), glob matching of namespaces
-  (`namespace_matches`). Generic over the operator's kinds and over named
+  (`namespace_matches`). A scope dimension lists exact names unless the
+  operator declares it in `Rule::patterned`, where the same grammar
+  applies (`pattern_matches`). Generic over the operator's kinds and over named
   dimensions of referenced cluster CRs.
 - **`vault_paths`**: where a CR may write in Vault — its
   `<pathPrefix>/<namespace>/` subtree, or a path opened by the instance's
