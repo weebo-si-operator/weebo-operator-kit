@@ -2,6 +2,12 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## [v0.34.0](https://github.com/weebo-si-operator/weebo-operator-kit/compare/ac8f4bc69c2262f6dd0eeeec2df286e9acfb6a2d..v0.34.0) - 2026-11-29
+#### Features
+- ![BREAKING](https://img.shields.io/badge/BREAKING-red) (**domain**) match allow-list scopes by pattern in declared dimensions - ([ac8f4bc](https://github.com/weebo-si-operator/weebo-operator-kit/commit/ac8f4bc69c2262f6dd0eeeec2df286e9acfb6a2d)) - Max Batleforc, Claude Fable 5.2
+
+- - -
+
 ## [v0.33.0](https://github.com/weebo-si-operator/weebo-operator-kit/compare/867d287029fcd24923fde63f99429e77b02a95a6..v0.33.0) - 2026-11-27
 #### Bug Fixes
 - (**deps**) operator-docs' next floor to ^16.4.6 - ([ce0aa20](https://github.com/weebo-si-operator/weebo-operator-kit/commit/ce0aa20d05ee08b726f95565438b9d29eb51b81d)) - Max Batleforc, Claude Opus 5.5
