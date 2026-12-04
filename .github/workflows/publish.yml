@@ -736,14 +736,16 @@ jobs:
             echo "tags<<EOF"
             echo "$tags"
             echo "EOF"
-            echo "pattern=digests-$(printf '%s' "$FILE" | tr -c 'A-Za-z0-9._-' '_')-*"
+            echo "flat=$(printf '%s' "$FILE" | tr -c 'A-Za-z0-9._-' '_')"
           } >> "$GITHUB_OUTPUT"
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          pattern: ${{ steps.meta.outputs.pattern }}
+          # One directory per artifact: the pattern may also catch another
+          # variant's (`Containerfile-*` matches `Containerfile-static-*`),
+          # the merge reads only this variant's, by exact name.
+          pattern: digests-${{ steps.meta.outputs.flat }}-*
           path: ${{ runner.temp }}/digests
-          merge-multiple: true
 
       - name: Create the multi-arch index
         id: merge
@@ -751,18 +753,19 @@ jobs:
           TAGS: ${{ steps.meta.outputs.tags }}
           PLATFORMS: ${{ inputs.platforms }}
           DIR: ${{ runner.temp }}/digests
+          FLAT: ${{ steps.meta.outputs.flat }}
         run: |
           want="$(printf '%s' "$PLATFORMS" | tr ',' '\n' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | sed '/^$/d' | sort -u)"
+          # Exactly one digest per platform, from this variant's artifact.
           sources=()
-          if [ -d "$DIR" ]; then
-            for f in "$DIR"/*; do
-              [ -e "$f" ] && sources+=("${IMAGE}@sha256:$(basename "$f")")
-            done
-          fi
-          if [ "${#sources[@]}" -ne "$(printf '%s\n' "$want" | wc -l)" ]; then
-            echo "::error::${#sources[@]} platform digest(s) for $(printf '%s' "$want" | tr '\n' ' '): a platform's build failed" >&2
-            exit 1
-          fi
+          while read -r platform; do
+            digests=("$DIR/digests-${FLAT}-${platform#*/}"/*)
+            if [ "${#digests[@]}" -ne 1 ] || [ ! -e "${digests[0]}" ]; then
+              echo "::error::no single digest for $platform: its build failed" >&2
+              exit 1
+            fi
+            sources+=("${IMAGE}@sha256:$(basename "${digests[0]}")")
+          done <<< "$want"
           args=()
           while read -r tag; do
             [ -n "$tag" ] && args+=(--tag "$tag")
