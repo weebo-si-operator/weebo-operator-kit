@@ -1289,7 +1289,8 @@ aveugle (`ID=hummingbird` : OS non supporté, rien n'est lu).
   est sorti). Le jour où ARM devient une cible : soit `arm64: true`, soit
   un index multi-arch unique (`platforms: linux/amd64,linux/arm64`, sous
   QEMU, bloquant) — à terme, assembler l'index à partir des deux builds
-  natifs (`imagetools create`) serait le mieux des deux.
+  natifs (`imagetools create`) serait le mieux des deux — fait en v0.37.0
+  (`native: true`).
 
 ### v0.14.0 — corrections de la revue du 2026-10-13 (cassante)
 
@@ -2190,3 +2191,29 @@ charge.
    après la première écriture du kit sont gardées ; celles présentes avant
    l'adoption comptent encore comme celles du propriétaire (règle des
    chemins sans `owner-keys`) et sont remplacées à sa première écriture.
+
+### v0.37.0 — images multi-arch natives, sans QEMU (`native: true`)
+
+Contribution de weebo-stalwart (PR #40). `publish.yml` gagne l'entrée
+`native` (défaut `false` : jobs inchangés).
+
+- `version-check` construit une matrice variant × plateforme avec son
+  runner (`linux/amd64` → `ubuntu-latest`, `linux/arm64` →
+  `ubuntu-24.04-arm`) ; une plateforme sans runner natif, ou `native` avec
+  `arm64: true`, est refusée.
+- `image-native` : une plateforme d'un variant sur son runner, les deux
+  gates (Grype, smoke-run) avant et après le push, poussée par digest seul
+  (provenance et SBOM dans l'index du digest), le digest en artefact
+  `digests-<Containerfile aplati>-<arch>`.
+- `image-merge` : par variant, l'index assemblé depuis ses digests
+  (`imagetools create`), lus chacun par nom exact (un motif `<file>-*`
+  attraperait aussi `<file>-static-*`), contrôlé (exactement les
+  plateformes demandées), tagué (même règle du tag flottant) et signé
+  (`cosign --recursive`). Une plateforme manquante fait échouer le
+  variant : requis, la release s'arrête ; optionnel, il est laissé de côté.
+- `chart` attend `image` ou `image-merge`, celui qui a tourné.
+
+Chaque plateforme reste un gate, comme sous QEMU, sans l'heure de plus par
+variant. `arm64: true` devient redondant : à déprécier à la prochaine
+version cassante. Limite : une plateforme qui échoue laisse les digests
+déjà poussés des autres sans tag dans le registre.
