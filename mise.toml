@@ -20,14 +20,14 @@ trivy = "latest"
 jq = "latest"
 # envtest (crates/weebo-kit-testkit): Go for its build-time bindings
 go = "latest"
-etcd = "3.5.32"
-"aqua:kubernetes/kubernetes/kube-apiserver" = "1.36.2"
+etcd = "3.7.4"
+"aqua:kubernetes/kubernetes/kube-apiserver" = "1.37.3"
 actionlint = "latest"
 # packages/operator-docs (`task docs:check`, `task docs:pack`)
-node = "24"
+node = "26"
 shellcheck = "latest"
 # charts/weebo-operator-lib (`task chart:check`, the release's OCI push)
 helm = "latest"
 # templates/operator (`task template:render`)
 "ubi:cargo-generate/cargo-generate" = "latest"
-"github:batleforc/weebo-skillsagent" = "v0.12.0"
+"github:batleforc/weebo-skillsagent" = "v0.21.0"
