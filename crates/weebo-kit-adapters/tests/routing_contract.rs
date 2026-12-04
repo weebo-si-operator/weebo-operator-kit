@@ -111,13 +111,22 @@ async fn owned_by(server: &MockServer, p: &str, owner: &str) {
         .await;
 }
 
-/// A KV metadata response: `owner` recorded (or none), at `version`.
+/// A KV metadata response: `owner` recorded (or none) with the key `k`,
+/// at `version`.
 fn metadata(owner: Option<&str>, version: u64) -> ResponseTemplate {
+    metadata_with(
+        owner.map(|o| json!({"owner": o, "owner-keys": "k"})),
+        version,
+    )
+}
+
+/// A KV metadata response: `custom` as the custom metadata, at `version`.
+fn metadata_with(custom: Option<serde_json::Value>, version: u64) -> ResponseTemplate {
     ResponseTemplate::new(200).set_body_json(envelope(
         json!({
             "cas_required": false, "created_time": "2026-10-06T00:00:00Z",
             "current_version": version,
-            "custom_metadata": owner.map(|o| json!({"owner": o})),
+            "custom_metadata": custom,
             "delete_version_after": "0s", "max_versions": 0, "oldest_version": 0,
             "updated_time": "2026-10-06T00:00:00Z", "versions": {},
         }),
@@ -211,6 +220,11 @@ async fn its_own_value_is_deleted() {
     let server = MockServer::start().await;
     let vault = vault(&server).await;
     owned_by(&server, "weebo-example/team-a/ci", "Token/team-a/ci").await;
+    Mock::given(method("GET"))
+        .and(path("/v1/secret/data/weebo-example/team-a/ci"))
+        .respond_with(stored(json!({"k": "v"})))
+        .mount(&server)
+        .await;
     Mock::given(method("DELETE"))
         .and(path("/v1/secret/metadata/weebo-example/team-a/ci"))
         .respond_with(ResponseTemplate::new(204))
@@ -608,6 +622,11 @@ async fn losing_the_claim_is_refused_before_any_write() {
         .respond_with(ResponseTemplate::new(204))
         .mount(&server)
         .await;
+    Mock::given(method("GET"))
+        .and(path(format!("/v1/secret/data/{P}")))
+        .respond_with(ResponseTemplate::new(404).set_body_json(json!({"errors": []})))
+        .mount(&server)
+        .await;
     let err = routing(&server)
         .await
         .write(&vault_target("ci", None), &OWNER, &data("v"))
@@ -938,6 +957,330 @@ async fn a_target_picks_one_of_two_mounts_of_a_name_by_its_vault_namespace() {
         ..vault_target("ci", Some("acme/app/ci"))
     };
     store.write(&on(Some("prod")), &OWNER, &data).await.unwrap();
+    assert_eq!(store.read(&on(Some("prod")), &OWNER).await.unwrap(), None);
+    assert!(store.read(&on(None), &OWNER).await.is_err());
     let err = store.write(&on(None), &OWNER, &data).await.unwrap_err();
     assert!(err.0.contains("vaultNamespace"), "{}", err.0);
+}
+
+/// The JSON bodies of the `verb` requests on `<mount>/<kv>/P`, in order.
+async fn bodies(server: &MockServer, verb: &str, kv: &str) -> Vec<serde_json::Value> {
+    let p = format!("/v1/secret/{kv}/{P}");
+    server
+        .received_requests()
+        .await
+        .unwrap()
+        .iter()
+        .filter(|r| r.method.as_str() == verb && r.url.path() == p)
+        .map(|r| serde_json::from_slice(&r.body).unwrap())
+        .collect()
+}
+
+/// `P` at version 3: `custom` metadata, `data` stored; every write
+/// accepted.
+async fn at_version_3(server: &MockServer, custom: serde_json::Value, data: serde_json::Value) {
+    Mock::given(method("GET"))
+        .and(path(format!("/v1/secret/metadata/{P}")))
+        .respond_with(metadata_with(Some(custom), 3))
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("/v1/secret/data/{P}")))
+        .respond_with(stored(data))
+        .mount(server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(format!("/v1/secret/metadata/{P}")))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(format!("/v1/secret/data/{P}")))
+        .and(body_partial_json(json!({"options": {"cas": 3}})))
+        .respond_with(written(4))
+        .mount(server)
+        .await;
+    Mock::given(method("DELETE"))
+        .and(path(format!("/v1/secret/metadata/{P}")))
+        .respond_with(ResponseTemplate::new(204))
+        .mount(server)
+        .await;
+}
+
+fn map(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+    pairs
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect()
+}
+
+#[tokio::test]
+async fn a_write_keeps_the_keys_someone_else_wrote_at_the_path() {
+    let server = MockServer::start().await;
+    at_version_3(
+        &server,
+        json!({"owner": "Token/team-a/ci", "owner-keys": "k"}),
+        json!({"k": "old", "t": "terraform"}),
+    )
+    .await;
+    routing(&server)
+        .await
+        .write(
+            &vault_target("ci", None),
+            &OWNER,
+            &map(&[("k", "new"), ("n", "x")]),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        bodies(&server, "POST", "data").await,
+        [json!({"data": {"k": "new", "n": "x", "t": "terraform"}, "options": {"cas": 3}})]
+    );
+    // The new key recorded before the write; nothing to narrow after it.
+    assert_eq!(
+        bodies(&server, "POST", "metadata").await,
+        [json!({"custom_metadata": {"owner": "Token/team-a/ci", "owner-keys": "k,n"}})]
+    );
+}
+
+#[tokio::test]
+async fn a_key_no_longer_written_goes_and_the_record_narrows() {
+    let server = MockServer::start().await;
+    at_version_3(
+        &server,
+        json!({"owner": "Token/team-a/ci", "owner-keys": "k,old"}),
+        json!({"k": "v", "old": "o", "t": "terraform"}),
+    )
+    .await;
+    routing(&server)
+        .await
+        .write(&vault_target("ci", None), &OWNER, &data("v"))
+        .await
+        .unwrap();
+    assert_eq!(
+        bodies(&server, "POST", "data").await,
+        [json!({"data": {"k": "v", "t": "terraform"}, "options": {"cas": 3}})]
+    );
+    assert_eq!(
+        bodies(&server, "POST", "metadata").await,
+        [json!({"custom_metadata": {"owner": "Token/team-a/ci", "owner-keys": "k"}})]
+    );
+}
+
+#[tokio::test]
+async fn a_path_without_recorded_keys_is_replaced_as_before() {
+    let server = MockServer::start().await;
+    // Written by an older kit: owner only.
+    at_version_3(
+        &server,
+        json!({"owner": "Token/team-a/ci"}),
+        json!({"k": "v", "x": "y"}),
+    )
+    .await;
+    routing(&server)
+        .await
+        .write(&vault_target("ci", None), &OWNER, &data("v"))
+        .await
+        .unwrap();
+    assert_eq!(
+        bodies(&server, "POST", "data").await,
+        [json!({"data": {"k": "v"}, "options": {"cas": 3}})]
+    );
+    // All its keys recorded as the owner's before the write, its own after.
+    assert_eq!(
+        bodies(&server, "POST", "metadata").await,
+        [
+            json!({"custom_metadata": {"owner": "Token/team-a/ci", "owner-keys": "k,x"}}),
+            json!({"custom_metadata": {"owner": "Token/team-a/ci", "owner-keys": "k"}}),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn an_unchanged_value_of_an_older_kit_only_records_its_keys() {
+    let server = MockServer::start().await;
+    at_version_3(
+        &server,
+        json!({"owner": "Token/team-a/ci"}),
+        json!({"k": "v"}),
+    )
+    .await;
+    routing(&server)
+        .await
+        .write(&vault_target("ci", None), &OWNER, &data("v"))
+        .await
+        .unwrap();
+    assert_eq!(calls(&server, "POST", "data").await, 0);
+    assert_eq!(
+        bodies(&server, "POST", "metadata").await,
+        [json!({"custom_metadata": {"owner": "Token/team-a/ci", "owner-keys": "k"}})]
+    );
+}
+
+#[tokio::test]
+async fn read_returns_only_the_owners_keys() {
+    let server = MockServer::start().await;
+    at_version_3(
+        &server,
+        json!({"owner": "Token/team-a/ci", "owner-keys": "k"}),
+        json!({"k": "v", "t": "terraform"}),
+    )
+    .await;
+    let store = routing(&server).await;
+    let target = vault_target("ci", None);
+    assert_eq!(store.read(&target, &OWNER).await.unwrap(), Some(data("v")));
+    assert!(store.exists(&target, &OWNER).await.unwrap());
+    let other = SecretOwner {
+        name: "other",
+        ..OWNER
+    };
+    let theirs = vault_target("ci", Some("weebo-example/team-a/ci"));
+    assert_eq!(store.read(&theirs, &other).await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn read_takes_a_path_without_recorded_keys_whole() {
+    let server = MockServer::start().await;
+    at_version_3(
+        &server,
+        json!({"owner": "Token/team-a/ci"}),
+        json!({"k": "v", "x": "y"}),
+    )
+    .await;
+    assert_eq!(
+        routing(&server)
+            .await
+            .read(&vault_target("ci", None), &OWNER)
+            .await
+            .unwrap(),
+        Some(map(&[("k", "v"), ("x", "y")]))
+    );
+}
+
+#[tokio::test]
+async fn nothing_to_read_on_an_absent_path_or_without_the_owners_keys() {
+    let server = MockServer::start().await;
+    at_version_3(
+        &server,
+        json!({"owner": "Token/team-a/ci", "owner-keys": "k"}),
+        json!({"t": "terraform"}),
+    )
+    .await;
+    let store = routing(&server).await;
+    assert_eq!(
+        store.read(&vault_target("ci", None), &OWNER).await.unwrap(),
+        None
+    );
+    assert!(
+        !store
+            .exists(&vault_target("ci", None), &OWNER)
+            .await
+            .unwrap()
+    );
+    Mock::given(method("GET"))
+        .and(path("/v1/secret/data/weebo-example/team-a/none"))
+        .respond_with(ResponseTemplate::new(404).set_body_json(json!({"errors": []})))
+        .mount(&server)
+        .await;
+    let absent = vault_target("ci", Some("weebo-example/team-a/none"));
+    assert_eq!(store.read(&absent, &OWNER).await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn delete_keeps_the_keys_someone_else_wrote_and_releases_the_path() {
+    let server = MockServer::start().await;
+    at_version_3(
+        &server,
+        json!({"owner": "Token/team-a/ci", "owner-keys": "k"}),
+        json!({"k": "v", "t": "terraform"}),
+    )
+    .await;
+    routing(&server)
+        .await
+        .delete(&vault_target("ci", None), &OWNER)
+        .await
+        .unwrap();
+    assert_eq!(
+        bodies(&server, "POST", "data").await,
+        [json!({"data": {"t": "terraform"}, "options": {"cas": 3}})]
+    );
+    assert_eq!(
+        bodies(&server, "POST", "metadata").await,
+        [json!({"custom_metadata": {}})]
+    );
+    assert_eq!(calls(&server, "DELETE", "metadata").await, 0);
+}
+
+#[tokio::test]
+async fn delete_removes_the_path_once_only_the_owners_keys_were_left() {
+    let server = MockServer::start().await;
+    at_version_3(
+        &server,
+        json!({"owner": "Token/team-a/ci", "owner-keys": "k,n"}),
+        json!({"k": "v", "n": "x"}),
+    )
+    .await;
+    routing(&server)
+        .await
+        .delete(&vault_target("ci", None), &OWNER)
+        .await
+        .unwrap();
+    assert_eq!(calls(&server, "DELETE", "metadata").await, 1);
+    assert_eq!(calls(&server, "POST", "data").await, 0);
+}
+
+#[tokio::test]
+async fn a_path_moved_on_during_the_delete_is_a_retryable_conflict() {
+    let server = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path(format!("/v1/secret/data/{P}")))
+        .respond_with(cas_mismatch())
+        .mount(&server)
+        .await;
+    at_version_3(
+        &server,
+        json!({"owner": "Token/team-a/ci", "owner-keys": "k"}),
+        json!({"k": "v", "t": "terraform"}),
+    )
+    .await;
+    let err = routing(&server)
+        .await
+        .delete(&vault_target("ci", None), &OWNER)
+        .await
+        .unwrap_err();
+    assert!(err.0.contains("written by someone else"), "{}", err.0);
+    assert_eq!(calls(&server, "POST", "metadata").await, 0);
+}
+
+#[tokio::test]
+async fn a_kubernetes_secret_is_read_back_only_when_owned() {
+    let server = MockServer::start().await;
+    let secret = |name: &str, owner: &str| {
+        json!({
+            "apiVersion": "v1", "kind": "Secret",
+            "metadata": {
+                "name": name, "namespace": "team-a",
+                "labels": {"app.kubernetes.io/managed-by": "weebo-example"},
+                "annotations": {"example.weebo.io/owner": owner},
+            },
+            "data": {"k": "dg=="},
+        })
+    };
+    for (name, owner) in [("ci", "Token/team-a/ci"), ("theirs", "Token/team-a/other")] {
+        Mock::given(method("GET"))
+            .and(path(format!("/api/v1/namespaces/team-a/secrets/{name}")))
+            .respond_with(ResponseTemplate::new(200).set_body_json(secret(name, owner)))
+            .mount(&server)
+            .await;
+    }
+    let store = routing(&server).await;
+    let target = |name: &str| SecretTarget {
+        backend: SecretStoreBackend::Kubernetes,
+        ..vault_target(name, None)
+    };
+    assert_eq!(
+        store.read(&target("ci"), &OWNER).await.unwrap(),
+        Some(data("v"))
+    );
+    assert_eq!(store.read(&target("theirs"), &OWNER).await.unwrap(), None);
 }

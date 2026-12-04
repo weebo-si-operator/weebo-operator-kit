@@ -6,7 +6,7 @@
 
 #![expect(clippy::unwrap_used, reason = "test helpers fail the test on purpose")]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::json;
 use weebo_kit_adapters::{CasWrite, PathMetadata, VaultConfig, VaultSecretStore};
@@ -432,7 +432,10 @@ async fn a_policy_denial_never_relogs_in() {
         .unwrap();
     // No `metadata` rights: ownership is neither checked nor recorded.
     assert_eq!(store.owner_of("p").await.unwrap(), None);
-    store.set_owner("p", "Kind/ns/name").await.unwrap();
+    store
+        .set_owner("p", Some(("Kind/ns/name", &BTreeSet::new())))
+        .await
+        .unwrap();
     assert!(store.read_path("p").await.is_err());
     assert_eq!(logins(&server).await, 1, "only the initial login");
 }
@@ -538,7 +541,8 @@ async fn check_and_set_writes_report_a_moved_version_as_a_conflict() {
         .respond_with(ResponseTemplate::new(200).set_body_json(envelope(
             json!({
                 "cas_required": false, "created_time": "2026-10-06T00:00:00Z",
-                "current_version": 1, "custom_metadata": {"owner": "Kind/ns/name"},
+                "current_version": 1,
+                "custom_metadata": {"owner": "Kind/ns/name", "owner-keys": "a,b"},
                 "delete_version_after": "0s", "max_versions": 0, "oldest_version": 0,
                 "updated_time": "2026-10-06T00:00:00Z", "versions": {},
             }),
@@ -553,6 +557,7 @@ async fn check_and_set_writes_report_a_moved_version_as_a_conflict() {
         store.metadata("p").await.unwrap(),
         PathMetadata::Present {
             owner: Some("Kind/ns/name".into()),
+            owner_keys: Some(BTreeSet::from(["a".into(), "b".into()])),
             current_version: 1
         }
     );

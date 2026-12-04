@@ -79,7 +79,7 @@ become schema descriptions in every operator's CRDs.
 Ports and use-case helpers, like each operator's own `application`
 crate.
 
-- **`ports`**: `SecretStore` (write, check, delete a target's data,
+- **`ports`**: `SecretStore` (write, check, read back, delete a target's data,
   owned by a `SecretOwner`), `SecretStoreFactory` (the store of a
   `BoundInstance`), `PolicySource<R>`; neutral errors
   `SecretStoreError`, `ClusterError`.
@@ -108,8 +108,11 @@ crate.
 
 - **Secret stores**: `K8sSecretStore` (ownership by the `managed-by`
   label and an owner annotation, adoption of Secrets written before the
-  label, `replace` guarded by `resourceVersion`), `VaultSecretStore` (KV
-  v2, check-and-set writes, owner in `custom_metadata`) with `VaultConfig`
+  label, `replace` guarded by `resourceVersion`: a Secret is written
+  whole), `VaultSecretStore` (KV v2, check-and-set writes, owner and the
+  keys it wrote in `custom_metadata`: a write merges into the path, keys
+  written by anyone else are kept, a delete removes only the owner's
+  keys) with `VaultConfig`
   and `VaultLogins` (one login per instance, failures replayed), and
   `RoutingSecretStore`, the per-target router between them — Vault is
   only contacted on the first Vault target (`RoutingSecretStore::lazy`).

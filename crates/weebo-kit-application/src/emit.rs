@@ -181,6 +181,10 @@ mod tests {
         assert!(any_missing(&all, &OWNER, &store).await.unwrap());
         write_all(&all, &OWNER, &data, &store).await.unwrap();
         assert!(!any_missing(&all, &OWNER, &store).await.unwrap());
+        assert_eq!(
+            store.read(&all[0], &OWNER).await.unwrap(),
+            Some(data.clone())
+        );
         store.remove("ns/b");
         assert!(any_missing(&all, &OWNER, &store).await.unwrap());
         delete_all(&all, &OWNER, &store).await.unwrap();
@@ -211,6 +215,7 @@ mod tests {
         let data = BTreeMap::from([("k".to_string(), "v".to_string())]);
         store.write(&target("a"), &other, &data).await.unwrap();
         assert!(!store.exists(&target("a"), &OWNER).await.unwrap());
+        assert_eq!(store.read(&target("a"), &OWNER).await.unwrap(), None);
         assert!(store.write(&target("a"), &OWNER, &data).await.is_err());
         store.delete(&target("a"), &OWNER).await.unwrap();
         assert_eq!(store.get("ns/a"), Some(data));

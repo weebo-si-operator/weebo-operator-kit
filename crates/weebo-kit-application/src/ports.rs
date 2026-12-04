@@ -100,6 +100,10 @@ pub trait SecretStore: Send + Sync {
     /// already holding `data` for `owner` is left untouched — no new
     /// `resourceVersion`, no new KV version: callers may write on every
     /// reconcile, a credential is only rewritten when it changed.
+    ///
+    /// A Kubernetes `Secret` is replaced whole (the operator creates it).
+    /// A Vault path is merged into: `data` replaces the keys `owner` wrote
+    /// there before, keys written by anyone else at that path are kept.
     async fn write(
         &self,
         target: &SecretTarget,
@@ -113,8 +117,17 @@ pub trait SecretStore: Send + Sync {
         target: &SecretTarget,
         owner: &SecretOwner<'_>,
     ) -> Result<bool, SecretStoreError>;
+    /// The keys `owner` wrote at the target, read back. `None` when the
+    /// target is absent, holds nothing of `owner`'s, or belongs to another
+    /// owner (same ownership rule as [`Self::exists`]).
+    async fn read(
+        &self,
+        target: &SecretTarget,
+        owner: &SecretOwner<'_>,
+    ) -> Result<Option<BTreeMap<String, String>>, SecretStoreError>;
     /// Deletes the target's value only when `owner` wrote it; anything else
-    /// is left alone. Idempotent.
+    /// is left alone. On Vault, only `owner`'s keys go: the path itself is
+    /// deleted once no key is left. Idempotent.
     async fn delete(
         &self,
         target: &SecretTarget,

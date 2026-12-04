@@ -1,5 +1,7 @@
 //! `SecretStore` writing Kubernetes `Secret`s: created, then replaced
-//! whole (guarded by `resourceVersion`), under a dedicated field manager
+//! whole (guarded by `resourceVersion`) — the operator creates them, so
+//! unlike a Vault path nothing of anyone else's is merged in — under a
+//! dedicated field manager
 //! and with **no ownerReference**: an emitted Secret
 //! often lives in another namespace than its (possibly cluster-scoped) CR,
 //! so it is deleted explicitly by the CR's finalizer instead of by GC.
@@ -166,6 +168,21 @@ impl Marks {
     }
 }
 
+/// `secret`'s data as the strings it was written from.
+fn data_of(secret: Secret, key: &str) -> Result<BTreeMap<String, String>, SecretStoreError> {
+    secret
+        .data
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(k, v)| match String::from_utf8(v.0) {
+            Ok(v) => Ok((k, v)),
+            Err(_) => Err(SecretStoreError(format!(
+                "secret {key}: key {k:?} is not UTF-8"
+            ))),
+        })
+        .collect()
+}
+
 /// Used directly only by tests; operators go through the routing store,
 /// which sends Kubernetes targets here.
 #[async_trait::async_trait]
@@ -252,6 +269,24 @@ impl SecretStore for K8sSecretStore {
             .await
             .map(|s| s.is_some_and(|s| self.marks.ownership(&s, owner) == Ownership::Owned))
             .map_err(|e| SecretStoreError(format!("reading secret {key}: {e}")))
+    }
+
+    async fn read(
+        &self,
+        target: &SecretTarget,
+        owner: &SecretOwner<'_>,
+    ) -> Result<Option<BTreeMap<String, String>>, SecretStoreError> {
+        let (api, key) = self.api(target, owner)?;
+        let secret = api
+            .get_opt(&target.name)
+            .await
+            .map_err(|e| SecretStoreError(format!("reading secret {key}: {e}")))?;
+        match secret {
+            Some(s) if self.marks.ownership(&s, owner) == Ownership::Owned => {
+                data_of(s, &key).map(Some)
+            }
+            _ => Ok(None),
+        }
     }
 
     async fn delete(
@@ -377,6 +412,19 @@ mod tests {
         assert_eq!(m.ownership(&secret, &OWNER), Ownership::Owned);
         assert_eq!(secret.data.unwrap()["k"].0, b"v");
         assert!(secret.string_data.is_none());
+    }
+
+    #[test]
+    fn data_is_read_back_as_written() {
+        let m = marks();
+        let data = BTreeMap::from([("k".to_string(), "v".to_string())]);
+        assert_eq!(
+            data_of(m.desired("name", &OWNER, &data), "ns/name").unwrap(),
+            data
+        );
+        let mut binary = m.desired("name", &OWNER, &data);
+        binary.data = Some(BTreeMap::from([("k".into(), ByteString(vec![0xff]))]));
+        assert!(data_of(binary, "ns/name").is_err());
     }
 
     #[test]

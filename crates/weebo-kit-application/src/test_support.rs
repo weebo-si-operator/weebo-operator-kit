@@ -113,6 +113,20 @@ impl SecretStore for FakeSecretStore {
             .is_some_and(|(o, _)| owner.is(o)))
     }
 
+    async fn read(
+        &self,
+        target: &SecretTarget,
+        owner: &SecretOwner<'_>,
+    ) -> Result<Option<BTreeMap<String, String>>, SecretStoreError> {
+        Ok(self
+            .secrets
+            .lock()
+            .unwrap()
+            .get(&Self::key(target, owner))
+            .filter(|(o, _)| owner.is(o))
+            .map(|(_, data)| data.clone()))
+    }
+
     async fn delete(
         &self,
         target: &SecretTarget,

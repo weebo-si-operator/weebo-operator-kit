@@ -10,7 +10,7 @@
 //! additional mount may send its own namespace, and log in on its own (in
 //! that namespace, on first use).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::future::Future;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -417,6 +417,13 @@ impl VaultSecretStore {
     /// The KV v2 custom-metadata key naming the emitting CR.
     pub const OWNER_METADATA_KEY: &'static str = "owner";
 
+    /// The KV v2 custom-metadata key listing the keys the owner wrote at
+    /// the path (sorted, comma-separated): a write replaces those, the
+    /// path's other keys are someone else's and kept.
+    // shortcut: keys holding a comma, or more than Vault's 512 bytes of
+    // names, aren't supported; encode or split the list if one shows up.
+    pub const OWNER_KEYS_METADATA_KEY: &'static str = "owner-keys";
+
     /// `<pathPrefix>/<namespace>/`: the subtree a namespace's CRs write to
     /// without a grant.
     pub fn namespace_prefix(&self, namespace: &str) -> String {
@@ -582,7 +589,11 @@ impl VaultSecretStore {
     }
 
     /// [`KvMount::set_owner`] on the instance's mount.
-    pub async fn set_owner(&self, path: &str, owner: &str) -> Result<(), SecretStoreError> {
+    pub async fn set_owner(
+        &self,
+        path: &str,
+        owner: Option<(&str, &BTreeSet<String>)>,
+    ) -> Result<(), SecretStoreError> {
         self.own().set_owner(path, owner).await
     }
 
@@ -662,12 +673,21 @@ impl KvMount<'_> {
             .call(|client| async move { kv2::read_metadata(&*client, mount, path).await })
             .await?;
         match result {
-            Ok(meta) => Ok(PathMetadata::Present {
-                owner: meta
-                    .custom_metadata
-                    .and_then(|m| m.get(VaultSecretStore::OWNER_METADATA_KEY).cloned()),
-                current_version: meta.current_version,
-            }),
+            Ok(meta) => {
+                let custom = meta.custom_metadata.unwrap_or_default();
+                Ok(PathMetadata::Present {
+                    owner: custom.get(VaultSecretStore::OWNER_METADATA_KEY).cloned(),
+                    owner_keys: custom
+                        .get(VaultSecretStore::OWNER_KEYS_METADATA_KEY)
+                        .map(|keys| {
+                            keys.split(',')
+                                .filter(|k| !k.is_empty())
+                                .map(String::from)
+                                .collect()
+                        }),
+                    current_version: meta.current_version,
+                })
+            }
             Err(ClientError::APIError { code: 404, .. }) => Ok(PathMetadata::Absent),
             // A policy without `read` on `<mount>/metadata/*`: ownership
             // can't be checked, only the path confinement applies.
@@ -679,18 +699,37 @@ impl KvMount<'_> {
         }
     }
 
-    /// Records `owner` on `path`'s metadata. Best effort: a policy without
-    /// `create`/`update` on `<mount>/metadata/*` only loses the ownership
-    /// record (warned), not the write.
-    pub async fn set_owner(&self, path: &str, owner: &str) -> Result<(), SecretStoreError> {
+    /// Records `owner` and the keys it wrote on `path`'s metadata (`None`:
+    /// clears both, the path's keys then belong to no one). Best effort: a
+    /// policy without `create`/`update` on `<mount>/metadata/*` only loses
+    /// the ownership record (warned), not the write.
+    pub async fn set_owner(
+        &self,
+        path: &str,
+        owner: Option<(&str, &BTreeSet<String>)>,
+    ) -> Result<(), SecretStoreError> {
         let mount = self.mount;
+        let custom: HashMap<String, String> = match owner {
+            Some((id, keys)) => HashMap::from([
+                (
+                    VaultSecretStore::OWNER_METADATA_KEY.to_string(),
+                    id.to_string(),
+                ),
+                (
+                    VaultSecretStore::OWNER_KEYS_METADATA_KEY.to_string(),
+                    keys.iter()
+                        .map(String::as_str)
+                        .collect::<Vec<_>>()
+                        .join(","),
+                ),
+            ]),
+            None => HashMap::new(),
+        };
+        let custom = &custom;
         let result = self
             .call(|client| async move {
                 let mut opts = SetSecretMetadataRequest::builder();
-                opts.custom_metadata(HashMap::from([(
-                    VaultSecretStore::OWNER_METADATA_KEY.to_string(),
-                    owner.to_string(),
-                )]));
+                opts.custom_metadata(custom.clone());
                 kv2::set_metadata(&*client, mount, path, Some(&mut opts)).await
             })
             .await?;
@@ -806,11 +845,14 @@ pub enum PathMetadata {
     /// Nothing at the path: no value, no metadata.
     Absent,
     /// `owner`: the id recorded, `None` for a value written before owners
-    /// were recorded (or by hand). `current_version`: `0` when only the
-    /// metadata exists (an owner recorded before the first write); a
-    /// deleted latest version still counts.
+    /// were recorded (or by hand). `owner_keys`: the keys the owner wrote,
+    /// `None` when not recorded (an older kit, or no owner): every key of
+    /// the path then counts as the owner's. `current_version`: `0` when
+    /// only the metadata exists (an owner recorded before the first write);
+    /// a deleted latest version still counts.
     Present {
         owner: Option<String>,
+        owner_keys: Option<BTreeSet<String>>,
         current_version: u64,
     },
     /// The policy can't read `<mount>/metadata/*`: ownership isn't checked.

@@ -2123,3 +2123,70 @@ série d'échecs d'un objet après un reconcile réussi qui choisit sa propre
 `retry_after_error` sans `requeue_after` (weebo-si-hardening, dont les
 boucles requeue à leur propre rythme) reprenait la série suivante au
 backoff déjà atteint au lieu de 30 s.
+
+### v0.36.0 — `SecretStore::read`, et Vault fusionne dans le chemin (cassante)
+
+Demandé par weebo-netbird (RFC 0010), qui compare le préfixe d'une clé
+d'installation stockée à la valeur masquée de NetBird et portait pour
+cela son propre port `SecretValues` (lecture d'un Secret Kubernetes s'il
+porte le label `managed-by` et l'annotation de ce propriétaire, de Vault
+par `owner_of`/`read_path`).
+
+- **`SecretStore::read(target, owner)`** →
+  `Result<Option<BTreeMap<String, String>>, SecretStoreError>` : les clés
+  que `owner` a écrites, relues. `None` si la cible est absente, appartient
+  à un autre propriétaire ou ne contient aucune de ses clés — même règle de
+  propriété qu'`exists`. Implémentée par `K8sSecretStore` (données
+  décodées en UTF-8, erreur sinon), `RoutingSecretStore` (Vault, montages
+  additionnels et namespaces Vault compris, comme `write`) et
+  `FakeSecretStore`.
+- **Vault fusionne au lieu de remplacer** : une écriture remplaçait toute
+  la donnée KV v2 du chemin, les clés que le propriétaire n'avait pas
+  écrites (posées par Terraform, à la main) étaient perdues. Les clés du
+  propriétaire sont désormais notées dans les métadonnées du chemin, à côté
+  d'`owner` : `owner-keys` (triées, séparées par des virgules).
+  - `write` : nouvelle donnée = donnée courante moins les clés notées du
+    propriétaire, plus les siennes ; écrite en check-and-set sur la version
+    lue avec le propriétaire (un conflit reste une erreur retentée au
+    reconcile suivant). Les clés notées avant l'écriture couvrent les
+    anciennes et les nouvelles, réduites aux nouvelles après : une écriture
+    interrompue ne fait jamais passer une clé du propriétaire pour celle
+    d'un autre. Donnée fusionnée identique et métadonnées à jour : rien
+    n'est écrit (pas de nouvelle version).
+  - Un chemin sans `owner-keys` (écrit par un kit plus ancien, ou jamais
+    revendiqué) compte toutes ses clés comme celles du propriétaire : il
+    se comporte exactement comme avant (remplacé), puis `owner-keys` est
+    noté à la première écriture.
+  - `delete` : seules les clés du propriétaire partent ; le chemin
+    (métadonnées comprises) n'est supprimé que s'il ne reste rien, sinon le
+    reste est réécrit (check-and-set) et les métadonnées de propriétaire
+    effacées — le reste n'appartient plus à personne.
+  - `exists`/`read` : `read` ne rend que les clés du propriétaire, `exists`
+    vaut `read(...).is_some()` ; règle de propriété inchangée (un chemin
+    d'un autre propriétaire reste refusé en écriture et laissé en place).
+  - Sans droit `read` sur `<mount>/metadata/*`, rien ne change : la valeur
+    remplace le chemin, propriétaire noté au mieux.
+- Les Secrets Kubernetes gardent le remplacement entier (l'opérateur les
+  crée) ; dit dans les doc comments.
+- API des adapters : `PathMetadata::Present` gagne `owner_keys` ;
+  `set_owner(path, Option<(&str, &BTreeSet<String>)>)` (`None` efface) ;
+  `VaultSecretStore::OWNER_KEYS_METADATA_KEY`.
+
+Limite connue : une clé contenant une virgule, ou plus de 512 octets de
+noms de clés (limite d'une valeur de métadonnée Vault), n'est pas prise en
+charge.
+
+**Cassant pour les opérateurs** (à faire au bump) :
+
+1. Tout implémenteur de `SecretStore` (une doublure de test maison) doit
+   implémenter `read`. Le template n'en a pas.
+2. Un opérateur qui lisait lui-même une valeur émise (weebo-netbird :
+   `SecretValues`) passe par `SecretStore::read` et retire son port.
+3. Tests d'opérateur qui scriptent Vault : une écriture lit désormais la
+   donnée avant de revendiquer le chemin, et note `owner-keys` (un `POST`
+   sur `<mount>/metadata/*` de plus sur un chemin sans `owner-keys`) ;
+   un `delete` lit la donnée quand `owner-keys` est noté.
+4. Un chemin partagé avec Terraform : les clés que Terraform y ajoute
+   après la première écriture du kit sont gardées ; celles présentes avant
+   l'adoption comptent encore comme celles du propriétaire (règle des
+   chemins sans `owner-keys`) et sont remplacées à sa première écriture.
