@@ -2,6 +2,12 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## [v0.36.0](https://github.com/weebo-si-operator/weebo-operator-kit/compare/8e736ca0a125681b849068ac08f99fc315d6e256..v0.36.0) - 2026-12-04
+#### Features
+- ![BREAKING](https://img.shields.io/badge/BREAKING-red) (**secrets**) SecretStore::read, Vault targets merge into the path - ([8e736ca](https://github.com/weebo-si-operator/weebo-operator-kit/commit/8e736ca0a125681b849068ac08f99fc315d6e256)) - Max Batleforc, Claude Opus 5.5
+
+- - -
+
 ## [v0.35.0](https://github.com/weebo-si-operator/weebo-operator-kit/compare/131630e2ed0c2876f0839394731a731751745ca0..v0.35.0) - 2026-12-04
 #### Bug Fixes
 - install rustls' aws-lc-rs provider, ring's is deprecated - ([131630e](https://github.com/weebo-si-operator/weebo-operator-kit/commit/131630e2ed0c2876f0839394731a731751745ca0)) - Max Batleforc, Claude Opus 5.5
