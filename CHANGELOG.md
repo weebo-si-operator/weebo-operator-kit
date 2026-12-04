@@ -2,6 +2,16 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## [v0.37.0](https://github.com/weebo-si-operator/weebo-operator-kit/compare/2ce1b3b73b23397dbb80f73356c5a8c2573c3128..v0.37.0) - 2026-12-04
+#### Features
+- (**publish**) native multi-arch images without QEMU - ([2ce1b3b](https://github.com/weebo-si-operator/weebo-operator-kit/commit/2ce1b3b73b23397dbb80f73356c5a8c2573c3128)) - Nils Höller, Claude Opus 5.5
+#### Bug Fixes
+- (**publish**) image-merge reads each platform digest by exact artifact name - ([058e07a](https://github.com/weebo-si-operator/weebo-operator-kit/commit/058e07aeb800d899542aaaa24c428c66de2e761b)) - Max Batleforc, Claude Opus 5.5
+#### Documentation
+- (**api**) describe the secret-ref, condition and bound-instance fields - ([bf67b15](https://github.com/weebo-si-operator/weebo-operator-kit/commit/bf67b15268110804dab4b11d70bb9e4ac4349d4d)) - Max Batleforc, Claude Opus 5.5
+
+- - -
+
 ## [v0.36.0](https://github.com/weebo-si-operator/weebo-operator-kit/compare/8e736ca0a125681b849068ac08f99fc315d6e256..v0.36.0) - 2026-12-04
 #### Features
 - ![BREAKING](https://img.shields.io/badge/BREAKING-red) (**secrets**) SecretStore::read, Vault targets merge into the path - ([8e736ca](https://github.com/weebo-si-operator/weebo-operator-kit/commit/8e736ca0a125681b849068ac08f99fc315d6e256)) - Max Batleforc, Claude Opus 5.5
