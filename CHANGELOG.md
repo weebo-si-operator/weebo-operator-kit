@@ -2,6 +2,16 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## [v0.35.0](https://github.com/weebo-si-operator/weebo-operator-kit/compare/131630e2ed0c2876f0839394731a731751745ca0..v0.35.0) - 2026-12-04
+#### Bug Fixes
+- install rustls' aws-lc-rs provider, ring's is deprecated - ([131630e](https://github.com/weebo-si-operator/weebo-operator-kit/commit/131630e2ed0c2876f0839394731a731751745ca0)) - Max Batleforc, Claude Opus 5.5
+#### Documentation
+- (**rfc**) RFC 0010, weebo-netbird operator - ([bdf1b45](https://github.com/weebo-si-operator/weebo-operator-kit/commit/bdf1b45e7418dd6567b3217fad69a5f1e94d2839)) - Max Batleforc, Claude Opus 5.5
+#### Build system
+- ![BREAKING](https://img.shields.io/badge/BREAKING-red) (**deps**) update Rust, npm and toolchain dependencies - ([6145277](https://github.com/weebo-si-operator/weebo-operator-kit/commit/6145277640ad9472e7b578fa797a76f2e5005c11)) - Max Batleforc, Claude Opus 5.5
+
+- - -
+
 ## [v0.34.0](https://github.com/weebo-si-operator/weebo-operator-kit/compare/ac8f4bc69c2262f6dd0eeeec2df286e9acfb6a2d..v0.34.0) - 2026-11-29
 #### Features
 - ![BREAKING](https://img.shields.io/badge/BREAKING-red) (**domain**) match allow-list scopes by pattern in declared dimensions - ([ac8f4bc](https://github.com/weebo-si-operator/weebo-operator-kit/commit/ac8f4bc69c2262f6dd0eeeec2df286e9acfb6a2d)) - Max Batleforc, Claude Fable 5.2
