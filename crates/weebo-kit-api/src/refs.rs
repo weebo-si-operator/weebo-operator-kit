@@ -9,8 +9,11 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "camelCase")]
 #[schemars(extend("x-weebo-link" = { "to": [{ "kind": "Secret" }] }))]
 pub struct SecretKeyRef {
+    /// The `Secret`'s `metadata.name`.
     pub name: String,
+    /// The `Secret`'s namespace.
     pub namespace: String,
+    /// The key in the `Secret`'s `data` holding the value.
     pub key: String,
 }
 
@@ -19,7 +22,9 @@ pub struct SecretKeyRef {
 #[serde(rename_all = "camelCase")]
 #[schemars(extend("x-weebo-link" = { "to": [{ "kind": "Secret" }] }))]
 pub struct LocalSecretKeyRef {
+    /// The `Secret`'s `metadata.name`, in the CR's own namespace.
     pub name: String,
+    /// The key in the `Secret`'s `data` holding the value.
     pub key: String,
 }
 

@@ -76,6 +76,7 @@ pub struct BoundInstance {
     /// The local instance's namespace; absent for a cluster-scoped one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub namespace: Option<String>,
+    /// The instance's `metadata.name`.
     pub name: String,
 }
 
