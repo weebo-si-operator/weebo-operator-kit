@@ -54,7 +54,7 @@ async fn operator() -> anyhow::Result<()> {
 async fn migrate_instance_ref() -> anyhow::Result<()> {
     let dry_run = std::env::args().any(|a| a == "--dry-run");
     // An `Err` only means a provider is installed already.
-    if rustls::crypto::ring::default_provider()
+    if rustls::crypto::aws_lc_rs::default_provider()
         .install_default()
         .is_err()
     {
@@ -87,7 +87,7 @@ async fn run(telemetry: &telemetry::Telemetry) -> anyhow::Result<()> {
     // vs. reqwest's); rustls refuses to pick a default provider when more
     // than one is present. An `Err` only means one is installed already,
     // which is all rustls needs.
-    if rustls::crypto::ring::default_provider()
+    if rustls::crypto::aws_lc_rs::default_provider()
         .install_default()
         .is_err()
     {

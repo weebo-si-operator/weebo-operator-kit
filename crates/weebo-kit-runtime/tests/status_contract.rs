@@ -15,7 +15,7 @@ const STATUS: &str = "/api/v1/namespaces/team-a/pods/app/status";
 
 fn api(server: &MockServer) -> Api<Pod> {
     // Err: another test installed it first, which is as good.
-    rustls::crypto::ring::default_provider()
+    rustls::crypto::aws_lc_rs::default_provider()
         .install_default()
         .ok();
     let config = kube::Config::new(server.uri().parse().unwrap());

@@ -18,7 +18,7 @@ const LEASE: &str = "/apis/coordination.k8s.io/v1/namespaces/ops/leases/op-leade
 
 fn lock(server: &MockServer, holder: &str) -> LeaseLock {
     // Err: another test installed it first, which is as good.
-    rustls::crypto::ring::default_provider()
+    rustls::crypto::aws_lc_rs::default_provider()
         .install_default()
         .ok();
     let config = kube::Config::new(server.uri().parse().unwrap());

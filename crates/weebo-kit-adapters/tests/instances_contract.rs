@@ -98,7 +98,7 @@ async fn api(clusters: &[&str], locals: &[(&str, &str, serde_json::Value)]) -> M
 
 fn directory(server: &MockServer) -> Directory {
     // Err: another test installed it first, which is as good.
-    rustls::crypto::ring::default_provider()
+    rustls::crypto::aws_lc_rs::default_provider()
         .install_default()
         .ok();
     let config = kube::Config::new(server.uri().parse().unwrap());
@@ -205,7 +205,7 @@ async fn an_unreadable_kind_is_a_kubernetes_error() {
 
 fn local_only(server: &MockServer) -> LocalInstances<ExampleLocalInstance> {
     // Err: another test installed it first, which is as good.
-    rustls::crypto::ring::default_provider()
+    rustls::crypto::aws_lc_rs::default_provider()
         .install_default()
         .ok();
     let config = kube::Config::new(server.uri().parse().unwrap());

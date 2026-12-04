@@ -648,7 +648,7 @@ mod tests {
     /// A client that never connects: building streams and controllers only.
     fn offline() -> Client {
         // Err: another test installed it first, which is as good.
-        rustls::crypto::ring::default_provider()
+        rustls::crypto::aws_lc_rs::default_provider()
             .install_default()
             .ok();
         Client::try_from(kube::Config::new("http://127.0.0.1:1".parse().unwrap())).unwrap()
