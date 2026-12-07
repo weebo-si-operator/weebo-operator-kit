@@ -2,6 +2,12 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## [v0.38.0](https://github.com/weebo-si-operator/weebo-operator-kit/compare/73f18ad047047618b013d98694e19e6ac20357b7..v0.38.0) - 2026-12-07
+#### Bug Fixes
+- ![BREAKING](https://img.shields.io/badge/BREAKING-red) (**adapters**) tighter secret ownership - ([73f18ad](https://github.com/weebo-si-operator/weebo-operator-kit/commit/73f18ad047047618b013d98694e19e6ac20357b7)) - Max Batleforc, Claude Opus 5.5
+
+- - -
+
 ## [v0.37.0](https://github.com/weebo-si-operator/weebo-operator-kit/compare/2ce1b3b73b23397dbb80f73356c5a8c2573c3128..v0.37.0) - 2026-12-04
 #### Features
 - (**publish**) native multi-arch images without QEMU - ([2ce1b3b](https://github.com/weebo-si-operator/weebo-operator-kit/commit/2ce1b3b73b23397dbb80f73356c5a8c2573c3128)) - Nils Höller, Claude Opus 5.5
