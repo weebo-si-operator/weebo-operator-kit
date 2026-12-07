@@ -639,12 +639,13 @@ async fn losing_the_claim_is_refused_before_any_write() {
 #[tokio::test]
 async fn losing_the_creation_race_is_refused_with_the_winners_owner() {
     let server = MockServer::start().await;
-    // Free, then claimed (read back as ours), then the other creator's
-    // value landed first and its owner was recorded.
+    // Free (the check, then the claim's own read of the metadata it
+    // merges into), then claimed (read back as ours), then the other
+    // creator's value landed first and its owner was recorded.
     Mock::given(method("GET"))
         .and(path(format!("/v1/secret/metadata/{P}")))
         .respond_with(ResponseTemplate::new(404).set_body_json(json!({"errors": []})))
-        .up_to_n_times(1)
+        .up_to_n_times(2)
         .mount(&server)
         .await;
     Mock::given(method("GET"))
@@ -1283,4 +1284,64 @@ async fn a_kubernetes_secret_is_read_back_only_when_owned() {
         Some(data("v"))
     );
     assert_eq!(store.read(&target("theirs"), &OWNER).await.unwrap(), None);
+}
+
+/// What Terraform left at `P`: a key of its own, custom metadata of its
+/// own, no owner.
+async fn unclaimed(server: &MockServer) {
+    Mock::given(method("GET"))
+        .and(path(format!("/v1/secret/metadata/{P}")))
+        .respond_with(metadata_with(Some(json!({"team": "x"})), 3))
+        .mount(server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path(format!("/v1/secret/data/{P}")))
+        .respond_with(stored(json!({"db_password": "s"})))
+        .mount(server)
+        .await;
+}
+
+#[tokio::test]
+async fn a_path_nobody_claimed_keeps_its_keys_and_custom_metadata() {
+    let server = MockServer::start().await;
+    unclaimed(&server).await;
+    Mock::given(method("POST"))
+        .and(path(format!("/v1/secret/metadata/{P}")))
+        .and(body_partial_json(json!({"custom_metadata": {
+            "team": "x", "owner": "Token/team-a/ci", "owner-keys": "k"}})))
+        .respond_with(ResponseTemplate::new(204))
+        .expect(1)
+        .mount(&server)
+        .await;
+    Mock::given(method("POST"))
+        .and(path(format!("/v1/secret/data/{P}")))
+        .and(body_partial_json(json!({
+            "data": {"db_password": "s", "k": "v"}, "options": {"cas": 3}})))
+        .respond_with(written(4))
+        .expect(1)
+        .mount(&server)
+        .await;
+    routing(&server)
+        .await
+        .write(&vault_target("ci", None), &OWNER, &data("v"))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_path_nobody_claimed_is_neither_read_nor_deleted() {
+    let server = MockServer::start().await;
+    unclaimed(&server).await;
+    for verb in ["POST", "DELETE"] {
+        Mock::given(method(verb))
+            .and(path(format!("/v1/secret/metadata/{P}")))
+            .respond_with(ResponseTemplate::new(204))
+            .expect(0)
+            .mount(&server)
+            .await;
+    }
+    let store = routing(&server).await;
+    let target = vault_target("ci", None);
+    assert_eq!(store.read(&target, &OWNER).await.unwrap(), None);
+    store.delete(&target, &OWNER).await.unwrap();
 }

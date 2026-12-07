@@ -83,6 +83,10 @@ impl Adopter {
     /// - bound to another object: an error;
     /// - bound to nothing: refused unless `force` or paused by an earlier
     ///   run — the operator may be creating its object right now.
+    ///
+    /// A paused CR keeps its spec as it is (written by a user or GitOps,
+    /// or by an earlier run): only its status is seeded, so the importer
+    /// never becomes a field manager of a spec it didn't write.
     pub async fn adopt<K>(
         &self,
         api: &Api<K>,
@@ -101,8 +105,10 @@ impl Adopter {
             .get_opt(&name)
             .await
             .map_err(lookup("reading the CR".into()))?;
+        let mut apply_spec = true;
         if let Some(existing) = existing {
             let paused = existing.annotations().contains_key(&pending);
+            apply_spec = !paused;
             match bound_to(&existing) {
                 Some(owned) if owned == remote_id => {
                     if paused {
@@ -121,19 +127,21 @@ impl Adopter {
             }
         }
 
-        let mut cr = cr.clone();
-        cr.annotations_mut().insert(pending, "true".into());
-        let mut body = serde_json::to_value(&cr)?;
-        if let Some(obj) = body.as_object_mut() {
-            obj.remove("status");
+        if apply_spec {
+            let mut cr = cr.clone();
+            cr.annotations_mut().insert(pending, "true".into());
+            let mut body = serde_json::to_value(&cr)?;
+            if let Some(obj) = body.as_object_mut() {
+                obj.remove("status");
+            }
+            api.patch(
+                &name,
+                &PatchParams::apply(self.field_manager).force(),
+                &Patch::Apply(&body),
+            )
+            .await
+            .map_err(lookup("creating the CR".into()))?;
         }
-        api.patch(
-            &name,
-            &PatchParams::apply(self.field_manager).force(),
-            &Patch::Apply(&body),
-        )
-        .await
-        .map_err(lookup("creating the CR".into()))?;
         api.patch_status(
             &name,
             &PatchParams::default(),

@@ -32,9 +32,10 @@ pub struct SecretOwner<'a> {
     /// The id this CR wrote its values under before (a CR moved between
     /// scopes: `Kind/name` → `Kind/<namespace>/name`). A value recorded for
     /// it is this CR's, and is rewritten under [`Self::id`] — only when it
-    /// names the same kind and name (the scope alone may differ): it comes
-    /// from an annotation anyone editing the CR can set, and must not hand
-    /// over another CR's values.
+    /// names the same kind and name, cluster-scoped on one side (the scope
+    /// alone may differ): it comes from an annotation anyone editing the CR
+    /// can set, and must not hand over another CR's values, nor a
+    /// same-named CR's of another namespace.
     pub formerly: Option<&'a str>,
 }
 
@@ -69,14 +70,20 @@ impl<'a> SecretOwner<'a> {
         recorded == self.id() || (self.formerly == Some(recorded) && self.was(recorded))
     }
 
-    /// `id` is this CR's kind and name, under any scope (`Kind/name` or
-    /// `Kind/<namespace>/name`).
+    /// `id` is this CR's kind and name under the other scope: `Kind/name`
+    /// for a namespaced CR, `Kind/<namespace>/name` for a cluster-scoped
+    /// one (a namespaced CR never takes another namespace's).
     fn was(&self, id: &str) -> bool {
         let mut parts = id.split('/');
         let (Some(kind), Some(name)) = (parts.next(), parts.next_back()) else {
             return false;
         };
-        kind == self.kind && name == self.name && parts.count() <= 1
+        let scoped = match parts.count() {
+            0 => false,
+            1 => true,
+            _ => return false,
+        };
+        kind == self.kind && name == self.name && scoped == self.namespace.is_none()
     }
 
     /// `<kind>/<namespace>/<name>`, or `<kind>/<name>` when cluster-scoped.
@@ -167,8 +174,15 @@ mod tests {
         assert!(owner.is("Token/team-a/ci"));
         assert!(!owner.is("Token/ci"));
         assert!(owner.formerly(Some("Token/ci")).is("Token/ci"));
+        // A same-named CR of another namespace: refused.
         assert!(
-            owner
+            !owner
+                .formerly(Some("Token/team-b/ci"))
+                .is("Token/team-b/ci")
+        );
+        let cluster = SecretOwner::cluster("Token", "ci");
+        assert!(
+            cluster
                 .formerly(Some("Token/team-b/ci"))
                 .is("Token/team-b/ci")
         );

@@ -110,8 +110,9 @@ crate.
   label and an owner annotation, adoption of Secrets written before the
   label, `replace` guarded by `resourceVersion`: a Secret is written
   whole), `VaultSecretStore` (KV v2, check-and-set writes, owner and the
-  keys it wrote in `custom_metadata`: a write merges into the path, keys
-  written by anyone else are kept, a delete removes only the owner's
+  keys it wrote in `custom_metadata`, the rest of it kept: a write merges
+  into the path, keys written by anyone else are kept, a path nobody
+  claimed is neither read nor deleted, a delete removes only the owner's
   keys) with `VaultConfig`
   and `VaultLogins` (one login per instance, failures replayed), and
   `RoutingSecretStore`, the per-target router between them — Vault is

@@ -192,9 +192,13 @@ impl RoutingSecretStore {
             PathMetadata::Absent => (None, None, 0),
         };
         let current = vault.read_path(path).await?.unwrap_or_default();
-        let previous = recorded_keys
-            .clone()
-            .unwrap_or_else(|| current.keys().cloned().collect());
+        let previous = match (&recorded, &recorded_keys) {
+            (_, Some(keys)) => keys.clone(),
+            // Recorded as `owner`'s before its keys were: the whole path.
+            (Some(_), None) => current.keys().cloned().collect(),
+            // Nobody's: the keys there are kept, `owner`'s added.
+            (None, None) => BTreeSet::new(),
+        };
         let merged = merge(&current, &previous, data);
         let covering: BTreeSet<String> = previous.union(&keys).cloned().collect();
         if recorded.as_deref() != Some(id.as_str()) {
@@ -256,6 +260,8 @@ impl RoutingSecretStore {
             PathMetadata::Present {
                 owner: Some(other), ..
             } if !owner.is(&other) => return Ok(None),
+            // Nobody's: none of it is `owner`'s.
+            PathMetadata::Present { owner: None, .. } => return Ok(None),
             PathMetadata::Present {
                 owner_keys: Some(keys),
                 ..
@@ -284,6 +290,8 @@ impl RoutingSecretStore {
                 tracing::info!(%path, owner = %other, "leaving a Vault value this CR does not own");
                 return Ok(());
             }
+            // Nobody's: nothing of `owner`'s to remove.
+            PathMetadata::Present { owner: None, .. } | PathMetadata::Absent => return Ok(()),
             PathMetadata::Present {
                 owner_keys: Some(keys),
                 current_version,
@@ -295,6 +303,18 @@ impl RoutingSecretStore {
         let current = vault.read_path(path).await?.unwrap_or_default();
         let rest = merge(&current, &keys, &BTreeMap::new());
         if rest.is_empty() {
+            // Unless a key was added since the read: kept, written below.
+            if let PathMetadata::Present {
+                current_version: now,
+                ..
+            } = vault.metadata(path).await?
+                && now != version
+            {
+                return Err(SecretStoreError(format!(
+                    "Vault path {path} was written by someone else while {} deleted its keys; retrying",
+                    owner.id()
+                )));
+            }
             return vault.delete_path(path).await;
         }
         if rest != current

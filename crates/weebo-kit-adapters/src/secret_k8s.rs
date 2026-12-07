@@ -98,11 +98,18 @@ impl Marks {
             .annotations
             .as_ref()
             .and_then(|a| a.get(self.owner_annotation));
+        // Marked before owners were recorded: only the CR it is named after
+        // (its implicit target) takes it, never any CR of the operator.
+        let named_after = meta.name.as_deref() == Some(owner.name);
         match (label, recorded) {
             (Some(by), Some(id)) if by == self.managed_by && owner.is(id) => Ownership::Owned,
-            (Some(by), None) if by == self.managed_by => Ownership::Owned,
+            (Some(by), None) if by == self.managed_by && named_after => Ownership::Owned,
             (Some(by), Some(id)) if by == self.managed_by => Ownership::Foreign(id.clone()),
-            (None, None) if self.written_by_us(secret) => Ownership::Owned,
+            (None, None) if named_after && self.written_by_us(secret) => Ownership::Owned,
+            (Some(by), None) if by == self.managed_by => Ownership::Foreign(format!(
+                "an owner {by} never recorded (set the {} annotation to claim it)",
+                self.owner_annotation
+            )),
             _ => Ownership::Foreign("not managed by this operator".to_string()),
         }
     }
@@ -336,9 +343,11 @@ mod tests {
         }
     }
 
+    /// Named after `OWNER` (its implicit target).
     fn secret(label: Option<&str>, owner: Option<&str>) -> Secret {
         Secret {
             metadata: ObjectMeta {
+                name: Some("app".into()),
                 labels: label.map(|l| BTreeMap::from([(MANAGED_BY_LABEL.into(), l.into())])),
                 annotations: owner.map(|o| BTreeMap::from([("example.io/owner".into(), o.into())])),
                 ..Default::default()
@@ -359,8 +368,12 @@ mod tests {
         let m = marks();
         let owned = |s: &Secret| m.ownership(s, &OWNER) == Ownership::Owned;
         assert!(owned(&secret(Some("op"), Some("Token/ns/app"))));
-        // Emitted before owner annotations existed.
+        // Emitted before owner annotations existed: the CR it is named
+        // after only.
         assert!(owned(&secret(Some("op"), None)));
+        let mut other = secret(Some("op"), None);
+        other.metadata.name = Some("other".into());
+        assert!(!owned(&other));
         assert!(!owned(&secret(Some("op"), Some("Token/ns/other"))));
         assert!(!owned(&secret(None, None)));
         assert!(!owned(&secret(Some("helm"), Some("Token/ns/app"))));
@@ -390,6 +403,9 @@ mod tests {
             "kubectl",
             data.clone()
         )));
+        let mut other = with_manager(secret(None, None), "op-operator", data.clone());
+        other.metadata.name = Some("other".into());
+        assert!(!owned(&other), "another CR's implicit target");
         // Our manager only touched the metadata: not a Secret we emitted.
         assert!(!owned(&with_manager(
             secret(None, None),
