@@ -700,31 +700,43 @@ impl KvMount<'_> {
     }
 
     /// Records `owner` and the keys it wrote on `path`'s metadata (`None`:
-    /// clears both, the path's keys then belong to no one). Best effort: a
-    /// policy without `create`/`update` on `<mount>/metadata/*` only loses
-    /// the ownership record (warned), not the write.
+    /// clears both, the path's keys then belong to no one). The path's
+    /// other custom metadata (Terraform's) is kept: Vault replaces the map
+    /// whole, so it is read first. Best effort: a policy without
+    /// `create`/`update` on `<mount>/metadata/*` only loses the ownership
+    /// record (warned), not the write.
     pub async fn set_owner(
         &self,
         path: &str,
         owner: Option<(&str, &BTreeSet<String>)>,
     ) -> Result<(), SecretStoreError> {
         let mount = self.mount;
-        let custom: HashMap<String, String> = match owner {
-            Some((id, keys)) => HashMap::from([
-                (
-                    VaultSecretStore::OWNER_METADATA_KEY.to_string(),
-                    id.to_string(),
-                ),
-                (
-                    VaultSecretStore::OWNER_KEYS_METADATA_KEY.to_string(),
-                    keys.iter()
-                        .map(String::as_str)
-                        .collect::<Vec<_>>()
-                        .join(","),
-                ),
-            ]),
-            None => HashMap::new(),
+        let read = self
+            .call(|client| async move { kv2::read_metadata(&*client, mount, path).await })
+            .await?;
+        let mut custom: HashMap<String, String> = match read {
+            Ok(meta) => meta.custom_metadata.unwrap_or_default(),
+            // Absent, or unreadable (nothing else known to keep).
+            Err(ClientError::APIError {
+                code: 404 | 403, ..
+            }) => HashMap::new(),
+            Err(e) => return Err(SecretStoreError(format!("Vault read metadata {path}: {e}"))),
         };
+        custom.remove(VaultSecretStore::OWNER_METADATA_KEY);
+        custom.remove(VaultSecretStore::OWNER_KEYS_METADATA_KEY);
+        if let Some((id, keys)) = owner {
+            custom.insert(
+                VaultSecretStore::OWNER_METADATA_KEY.to_string(),
+                id.to_string(),
+            );
+            custom.insert(
+                VaultSecretStore::OWNER_KEYS_METADATA_KEY.to_string(),
+                keys.iter()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>()
+                    .join(","),
+            );
+        }
         let custom = &custom;
         let result = self
             .call(|client| async move {
@@ -844,10 +856,11 @@ impl KvMount<'_> {
 pub enum PathMetadata {
     /// Nothing at the path: no value, no metadata.
     Absent,
-    /// `owner`: the id recorded, `None` for a value written before owners
-    /// were recorded (or by hand). `owner_keys`: the keys the owner wrote,
-    /// `None` when not recorded (an older kit, or no owner): every key of
-    /// the path then counts as the owner's. `current_version`: `0` when
+    /// `owner`: the id recorded, `None` for a value nobody claimed (written
+    /// by hand, by Terraform, or by a kit before owners were recorded): its
+    /// keys belong to no CR. `owner_keys`: the keys the owner wrote, `None`
+    /// when an older kit recorded the owner alone: every key of the path
+    /// then counts as the owner's. `current_version`: `0` when
     /// only the metadata exists (an owner recorded before the first write);
     /// a deleted latest version still counts.
     Present {

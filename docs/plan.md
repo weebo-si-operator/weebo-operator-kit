@@ -2217,3 +2217,40 @@ Chaque plateforme reste un gate, comme sous QEMU, sans l'heure de plus par
 variant. `arm64: true` devient redondant : à déprécier à la prochaine
 version cassante. Limite : une plateforme qui échoue laisse les digests
 déjà poussés des autres sans tag dans le registre.
+
+### v0.38.0 — propriété des secrets resserrée (revue weebo-netbird du 2026-12-07, cassante)
+
+- **Vault, `custom_metadata` gardé** : `set_owner` remplaçait tout le
+  `custom_metadata` du chemin (Vault remplace la map entière), effaçant
+  les clés de Terraform ; un `terraform apply` effaçait ensuite `owner` et
+  `owner-keys`. Il lit désormais les métadonnées et ne change que ces deux
+  clés (un `GET` sur `<mount>/metadata/*` de plus avant chaque `POST`).
+- **Vault, chemin sans propriétaire** : un chemin sans `owner` (Terraform,
+  à la main) ne compte plus toutes ses clés comme celles du CR. `write`
+  garde ses clés et ajoute les siennes ; `read` n'en rend rien ; `delete`
+  le laisse en place. Un chemin dont seul `owner` est noté (kit d'avant
+  `owner-keys`) reste au propriétaire entier, comme avant.
+- **Vault, `delete`** : avant de supprimer un chemin vidé de ses clés, la
+  version est relue ; une clé posée entre-temps fait échouer la
+  suppression (retentée au reconcile suivant) au lieu d'être détruite.
+- **`SecretOwner::formerly`** : un ancien id ne vaut que pour un
+  changement de portée (`Kind/name` ↔ `Kind/<ns>/name`). Un CR namespacé
+  ne reprend plus la valeur d'un CR de même nom d'un autre namespace par
+  l'annotation `previous-owner`.
+- **Secret Kubernetes d'avant l'annotation de propriétaire** (label seul,
+  ou seul notre field manager) : repris seulement par le CR dont il porte
+  le nom (sa cible implicite), plus par n'importe quel CR de l'opérateur ;
+  sinon refusé avec l'annotation à poser à la main.
+- **`Adopter::adopt`** : un CR déjà en pause (écrit par l'utilisateur, par
+  GitOps ou par un run précédent) garde son spec ; seul son status est
+  semé. L'importeur ne devient plus field manager d'un spec qu'il n'a pas
+  écrit (Flux, Argo en SSA ne pouvaient plus retirer ces champs).
+
+**Cassant pour les opérateurs** (à faire au bump) :
+
+1. Tests qui scriptent Vault : un `GET` sur `<mount>/metadata/*` de plus
+   avant chaque `set_owner`.
+2. Un chemin Vault déjà rempli à la main que l'opérateur remplaçait garde
+   désormais ses clés.
+3. Un Secret d'avant l'annotation, cible explicite d'un CR d'un autre nom :
+   refusé tant que l'annotation de propriétaire n'est pas posée.
