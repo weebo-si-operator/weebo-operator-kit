@@ -2,6 +2,12 @@
 All notable changes to this project will be documented in this file. See [conventional commits](https://www.conventionalcommits.org/) for commit guidelines.
 
 - - -
+## [v0.38.1](https://github.com/weebo-si-operator/weebo-operator-kit/compare/adf36e7f3ab9c315176a1a39a17a3a1632aff928..v0.38.1) - 2026-12-14
+#### Bug Fixes
+- (**template**) core-runtime of 2026-12-14, glibc findings accepted - ([adf36e7](https://github.com/weebo-si-operator/weebo-operator-kit/commit/adf36e7f3ab9c315176a1a39a17a3a1632aff928)) - Max Batleforc, Claude Opus 5.5
+
+- - -
+
 ## [v0.38.0](https://github.com/weebo-si-operator/weebo-operator-kit/compare/73f18ad047047618b013d98694e19e6ac20357b7..v0.38.0) - 2026-12-07
 #### Bug Fixes
 - ![BREAKING](https://img.shields.io/badge/BREAKING-red) (**adapters**) tighter secret ownership - ([73f18ad](https://github.com/weebo-si-operator/weebo-operator-kit/commit/73f18ad047047618b013d98694e19e6ac20357b7)) - Max Batleforc, Claude Opus 5.5
