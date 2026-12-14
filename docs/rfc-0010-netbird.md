@@ -4,18 +4,24 @@
   `1.helm/netbird`, `1.helm/netbird-exit-node`, `1.argo/terra/vpn`),
   `weebo-netbird` (nouvel opérateur, généré depuis le template de ce kit).
   La RFC vit ici, comme la RFC 0001 (Stalwart).
-- **Base :** weebo-operator-kit v0.34.0 (template `templates/operator`,
-  socle « workload géré » v0.17, `drift`, `secretTargets`, `allow_list`),
+- **Base :** weebo-operator-kit v0.36.0 (template `templates/operator`,
+  socle « workload géré » v0.17, `drift`, `secretTargets`, `allow_list`,
+  `SecretStore::read` et écritures Vault fusionnées depuis v0.36.0),
   NetBird v0.84.1 (2026-12-01, serveur combiné `netbirdio/netbird-server`,
   IdP embarqué Dex sous `/oauth2`), dashboard v2.100.0, provider Terraform
   `netbirdio/netbird` 0.0.10 (celui de weebo5), OpenBao (`mv`).
 - **Statut :** Draft. Auteurs : batleforc. Créée le 2026-12-04, non
-  décidée. Aucun spike encore : les comportements de l'API cités viennent de
-  la spec OpenAPI et du code Go au tag `v0.84.1` et sont à confirmer par les
-  tests de contrat de la phase 0.
-- **Release visée :** weebo-netbird v0.1.0 (mode externe, objets de
-  weebo5), v0.2.0 (importer, migration complète), v0.3.0 (routing peers),
-  v0.4.0 (mode géré, bootstrap). Aucun changement du kit n'est requis.
+  décidée. Le spike (phase 0) et le premier périmètre, importer compris,
+  sont implémentés et publiés : `weebo-netbird` v0.3.0 (2026-12-14, kit
+  v0.38.0, NetBird 0.84 et 0.85). Un test live contre `netbird-server`
+  0.84.1 et 0.85.1 les vérifie (voir *Constats du spike*). L'opérateur
+  n'est déployé nulle part : la migration de weebo5 est écrite et répétée
+  en local, pas lancée. Ce qui n'est pas marqué « vérifié » vient encore de
+  la spec OpenAPI et du code Go au tag `v0.84.1`.
+- **Releases :** v0.1.0 à v0.3.0 publiées (mode externe, objets de weebo5,
+  importer, NetBird 0.85). Restent, sans numéro fixé, les lots de *Plan
+  d'implémentation* : kinds restants, routing peers, mode géré. Le kit a reçu `SecretStore::read` et la
+  fusion des chemins Vault (v0.36.0), demandés par D14 et D27.
 - **Numéro :** 0010, à la suite des RFC de weebo-si (0001 à 0009), que
   celles du kit partagent.
 
@@ -263,18 +269,18 @@ devient un client naturel de « la variante gérée du template » (`plan.md`,
 | --- | --- | --- |
 | D1 | Client REST écrit à la main (`reqwest`), types générés par nous et non par un générateur OpenAPI | La spec est en `info.version: 0.0.1`, sans préfixe `/v1`, et ses champs changent entre les releases. On ne type que les champs possédés, et un test de contrat par endpoint, contre l'image, fige le comportement. |
 | D2 | Mode géré sur `NetbirdLocalInstance` uniquement, avec `spec.external` (url + jeton) XOR `spec.managed` (règle CEL) | Les objets déployés vivent dans le namespace de l'instance, comme pour batlehub et angos. `attachNamespaces` (kit v0.17) ouvre l'instance aux autres namespaces. weebo5 démarre en mode externe sur une `NetbirdInstance` cluster, puis passe sur la locale gérée (phase 4). |
-| D3 | `NetbirdGroup` et `NetbirdPostureCheck` cluster-scoped, le reste namespacé | `ObjectRef` ne traverse pas les namespaces, et un groupe est référencé par des policies, des routes et des clés de tous les namespaces. NetBird fait respecter l'unicité de ces deux noms (`AlreadyExists`), ce qui en fait aussi les seuls noms sûrs pour une référence `external`. |
+| D3 | `NetbirdGroup` et `NetbirdPostureCheck` cluster-scoped, le reste namespacé | `ObjectRef` ne traverse pas les namespaces, et un groupe est référencé par des policies, des routes et des clés de tous les namespaces. NetBird fait respecter l'unicité de ces deux noms (`AlreadyExists`), ce qui en fait aussi les seuls noms sûrs pour une référence `external`. Vérifié : un nom pris à la création donne `409`, mais un `PUT` qui **renomme** vers un nom pris est accepté. L'opérateur refuse donc ce renommage lui-même. |
 | D4 | Une référence de groupe vaut `{name}` (un `NetbirdGroup`) ou `{external: <nom NetBird>}` (lecture seule, résolu en ID à chaque passage) | `weebo_admin` et `weebo_user` sont créés par la propagation des groupes JWT d'Authentik. Les déclarer en `NetbirdGroup` créerait une course avec l'IdP. Un groupe externe absent donne `GroupNotFound`, non bloquant, avec un nouvel essai. |
 | D5 | Lecture par `status.remoteId`, jamais par nom ; sans `remoteId`, création | Règle du kit. Seuls les groupes et les posture checks ont un nom unique côté serveur, donc pour le reste une adoption par nom n'est même pas possible proprement. |
 | D6 | `NetbirdNetwork` porte ses `resources[]` et `routers[]` dans sa spec ; `status.resources[]`/`status.routers[]` gardent les IDs | Les deux n'ont de sens que dans un réseau, et c'est le schéma de weebo5 (un réseau, une ressource, un router). Les clés de diff sont le `name` de la ressource et l'index (ou le `name` optionnel) du router. Un kind séparé reste possible plus tard sans casser le schéma. |
 | D7 | `NetbirdNamespacePolicy`, dimension `groups` : les groupes qu'un namespace peut référencer en `autoGroups`, `peerGroups`, `destinations` ou `groups` de distribution. Les `sources` d'une policy sont libres. | Le vrai privilège dans NetBird est d'**entrer** dans un groupe (setup key, router) ou d'**exposer** un groupe. Un namespace qui pourrait poser `autoGroups: [weebo_admin]` donnerait aux peers de sa clé l'accès à tout. |
 | D8 | Les règles d'une policy sont embarquées (`rules[]`) et comparées comme une liste ordonnée par `name` | L'API n'a pas d'endpoint de règle, et `PUT /policies/{id}` remplace `rules` en bloc. |
 | D9 | L'opérateur ne possède que les champs qu'il expose ; au `PUT`, les autres sont relus et renvoyés tels quels | Le `PUT` est un remplacement complet, avec des champs requis. Sans relecture, un champ non exposé (par exemple `skip_auto_apply` d'une route) serait remis à zéro. |
-| D10 | Setup key : `autoGroups` et `revoked` se mettent à jour ; tout autre changement (`type`, `ephemeral`, `expiresIn`, `usageLimit`, `allowExtraDnsLabels`) est une mise à jour disruptive : `allow-disruptive-update`, puis révocation, recréation et réécriture des cibles | L'API ne permet pas de les modifier (`PUT` : `revoked`, `auto_groups`). La valeur de la clé n'est renvoyée qu'à la création, donc toute recréation est aussi une rotation. |
-| D11 | Le PAT de l'opérateur est renouvelé à 30 jours de son expiration (durée 365 jours) : création, écriture du Secret, puis suppression de l'ancien | PAT de 365 jours au plus, sans mise à jour. Seul l'opérateur écrit ce Secret en mode géré. Condition `TokenExpiringSoon` dès 14 jours restants si le renouvellement échoue. |
+| D10 | Setup key : seuls `autoGroups` et `revoked: true` se mettent à jour. Tout autre changement (`type`, `ephemeral`, `expiresIn`, `usageLimit`, `allowExtraDnsLabels`, ou une dé-révocation) est une mise à jour disruptive : sans `allow-disruptive-update`, `DisruptiveUpdateRefused` ; avec, création d'une nouvelle clé, réécriture des cibles, puis **suppression** de l'ancienne. | Vérifié : le `PUT` n'applique que `revoked` et `auto_groups`, et dé-révoquer répond `422`. La valeur n'est renvoyée qu'à la création, donc toute recréation est aussi une rotation. On supprime l'ancienne clé plutôt que de la révoquer, pour ne pas laisser de clé morte dans le compte. |
+| D11 | Le PAT de l'opérateur est renouvelé à 30 jours de son expiration (durée 365 jours) : création, écriture du Secret, suppression de l'ancien, Event `TokenRotated` | PAT de 365 jours au plus, sans mise à jour. Seul l'opérateur écrit ce Secret en mode géré. Condition `TokenExpiringSoon` dès 14 jours restants si le renouvellement échoue. Vérifié : un utilisateur de service crée et supprime ses propres PAT. `GET /users/current` lui répond `403` : l'opérateur se retrouve par son nom dans `GET /users`, et le jeton en usage est celui au `last_used` le plus récent. |
 | D12 | En mode externe, le jeton de départ vient du schéma du Job de jeton de forgejo (RFC 0001, D17), ou d'un PAT posé à la main dans un Secret | Le premier PAT d'un serveur existant ne peut pas venir de l'opérateur. Ensuite, D11 prend le relais. |
 | D13 | Version contrôlée par `GET /api/instance/version` contre une plage testée (constante de l'opérateur) ; hors plage : `UnsupportedNetbirdVersion`, bloquant | L'API n'a pas de garantie de stabilité (D1). |
-| D14 | Import d'une setup key **sans rotation** quand sa valeur existe déjà dans la cible : l'importer prend le chemin Vault tel quel (`read_path`, `owner_of` vide, puis `set_owner` de l'adapter Vault du kit), ou le Secret Kubernetes (label `managed-by` et owner posés). La valeur n'est jamais réécrite. Une rotation n'a lieu que sur `rotate-secret`, ou quand la valeur est perdue (voir D26). | NetBird ne rend la valeur qu'à la création : la seule copie est celle de Vault, et la garder évite de redémarrer les exit nodes et de recopier le secret GitHub de rift-ci. Le kit le permet sans changement : les méthodes sont publiques dans `VaultSecretStore`, et seule l'importer les appelle. Un chemin qui a déjà un owner reste refusé (`RemoteObjectClaimed`). `pathGrants` ouvre les chemins hors `<ns>/` (`reserved/…`, `risym/vpn`). |
+| D14 | Import d'une setup key **sans rotation** quand sa valeur existe déjà dans la cible. Pour un chemin Vault sans owner, l'importer enregistre le CR comme owner avec `owner-keys` limité **à la seule clé reprise** (`set_owner(path, Some((owner, {clé})))`, kit v0.36.0). Pour un Secret Kubernetes, il pose le label `managed-by` et l'owner. La valeur n'est jamais réécrite. Pas de valeur : refus, sauf avec `--rotate`. Une rotation n'a lieu que sur `rotate-secret`, ou quand la valeur est perdue (voir D26). | NetBird ne rend la valeur qu'à la création : la seule copie est celle de Vault, et la garder évite de redémarrer les exit nodes et de recopier le secret GitHub de rift-ci. Depuis le kit v0.36.0, une écriture Vault fusionne dans le chemin au lieu de le remplacer : déclarer seulement la clé reprise garde les autres clés écrites par Terraform. Un chemin qui a déjà un autre owner est refusé. `pathGrants` ouvre les chemins hors `<ns>/` (`reserved/…`, `risym/vpn`). Implémenté et vérifié en live (Secret Kubernetes) ; Vault n'est couvert que par wiremock. |
 | D15 | Mode géré : `encryptionKey` (store) et `authSecret` (relay) viennent d'un Secret fourni (`keysSecretRef`) ou sont générés une seule fois (`create_only`). Ils ne sont jamais régénérés, et leur Secret porte `force-orphan` par défaut. L'opérateur refuse de démarrer un serveur sans `encryptionKey` épinglée (`KeysMissing`). | Voir *La clé de chiffrement*. Le serveur combiné qui ne reçoit pas de clé en génère une **à chaque démarrage**, avec un simple avertissement, et casse au redémarrage suivant. |
 | D26 | Valeur d'une setup key perdue (cible vidée, alors que la clé existe dans NetBird) : recréation de la clé, Event `SetupKeyRotated` | NetBird ne stocke que `base64(sha256(clé))` et n'expose que les 5 premiers caractères. Une valeur perdue est irrécupérable, donc le seul moyen de la retrouver est une nouvelle clé. C'est le comportement du kit (« valeur perdue = à réémettre »). |
 | D27 | À l'import et à chaque passage, les 5 premiers caractères de la valeur de la cible sont comparés au préfixe renvoyé par `GET /setup-keys/{id}` (`831F6****`). Si ce n'est pas le même : `SetupKeyValueMismatch`, bloquant, sans rotation automatique. | Le préfixe ne prouve rien (une collision par million environ), mais il attrape l'erreur courante : un CR importé avec le `remoteId` d'une autre clé, ou un chemin Vault interverti. Refuser vaut mieux que réécrire. L'exploitant tranche par `rotate-secret`. |
@@ -476,13 +482,18 @@ Le status du mode géré porte `bootstrap` (`Pending` | `SetupDone` |
 Bloquants : `InvalidSpec`, `UnsupportedNetbirdVersion`,
 `NetbirdObjectAlreadyExists` (nom de groupe ou de posture check pris),
 `RemoteObjectClaimed`, `AccountSettingsConflict`, `NamespaceNotAllowed`,
-`GroupNotAllowed`, `BootstrapLost`, `OwnedObjectConflict`,
+`GroupNotAllowed`, `GroupAmbiguous`, `DisruptiveUpdateRefused` (D10),
+`SetupKeyValueMismatch` (D27), `BootstrapLost`, `OwnedObjectConflict`,
 `PodSecurityRefused`, `KeysMissing`.
 
 Transitoires : `InstanceNotReady`, `TokenSecretMissing`, `TokenRejected`
-(401/403), `RateLimited` (429), `GroupNotFound`, `PeerNotFound`,
-`PeerAmbiguous`, `ReferenceNotReady`, `NetbirdUnavailable`,
+(401/403), `RateLimited` (429, sans `Retry-After` : backoff de
+l'opérateur), `GroupNotFound`, `GroupInUse`, `SecretTargetFailed`,
+`PeerNotFound`, `PeerAmbiguous`, `ReferenceNotReady`, `NetbirdUnavailable`,
 `Bootstrapping`, `TokenExpiringSoon` (avertissement).
+
+Events seuls : `DriftCorrected`, `SetupKeyRotated` (D26), `TokenRotated`
+(D11).
 
 #### Webhook
 
@@ -531,6 +542,55 @@ Instance → AccountSettings, IdentityProvider, Group, PostureCheck
 La suppression d'un groupe encore référencé par NetBird renvoie une
 erreur 4xx. Le finalizer la rend en `GroupInUse` et réessaie, sans
 forcer.
+
+### Constats du spike
+
+Phase 0, mesurée contre `netbirdio/netbird-server:0.84.1` (SQLite, sous
+podman). Le détail est dans `weebo-netbird:docs/spike.md`, et chaque
+constat est figé par un test de contrat wiremock.
+`task test:live-netbird` rejoue le CRUD de chaque kind v0.1 (l'IdP excepté,
+car son issuer doit être joignable), le renouvellement du PAT et l'import.
+
+- **Bootstrap** : `POST /api/setup` avec `create_pat` renvoie un PAT
+  (`nbp_…`) une seule fois, puis répond `412`. `GET /api/instance/version`
+  demande une authentification. `Authorization: Token` et `Bearer`
+  acceptent tous deux un PAT.
+- **D9 confirmée** : un `PUT` remplace l'objet entier et remet à zéro les
+  champs omis (`skip_auto_apply` d'une route, réglages du compte). Les
+  champs inconnus envoyés sont ignorés : lire, modifier, puis renvoyer est
+  sûr. Le client garde tous les champs inconnus.
+- **Policies** : des `ports` avec le protocole `all` sont refusés (`422`),
+  tout comme `destinations: []` à côté d'une `destinationResource`. Le
+  client omet donc les listes vides.
+- **Routes** : `network` et `domains` ensemble sont refusés (`422`). Une
+  route par domaine relit un réseau factice `192.0.2.0/32`. `network_id`
+  fait de 1 à 40 caractères.
+- **Networks** : les noms de ressources sont uniques **sur tout le
+  compte**, pas par réseau. Une adresse d'hôte relue est normalisée
+  (`10.0.0.1/32`), et la comparaison de dérive normalise aussi. Supprimer
+  un réseau supprime ses ressources et ses routers.
+- **Nameservers** : noms uniques, sans distinction de casse.
+- **Réglages DNS** : `PUT {}` répond `404` ; le corps doit porter
+  `disabled_management_groups`.
+- **Groupes** : supprimer un groupe absent répond `400 "not found"`, et non
+  `404`. Supprimer un groupe encore référencé répond `400 "linked"`
+  (`GroupInUse`).
+- **Setup keys** : une clé sans expiration relit
+  `expires: 0001-01-01…`, lu comme « aucune ». Voir aussi D10 et D27.
+- **Importer** (binaire `weebo-netbird-importer [--dry-run] [--rotate]
+  [-n <ns>] [--vault-jwt-file <token>]`) : il lit l'ID NetBird dans
+  l'annotation `netbird.weebo.io/import-pending: "<id>"`. Avant d'adopter,
+  il simule la réconciliation sans rien écrire et en rapporte la dérive.
+  Il ne refuse que ce que l'opérateur ne pourrait pas corriger. Les
+  routers, que NetBird ne nomme pas, sont appariés dans l'ordre de la
+  liste. L'IdP signale toujours une dérive de `clientSecret` (jamais
+  relu), que le premier passage envoie une fois. Vérifié en live : 7 objets
+  créés par l'API puis importés, tous `Ready`, mêmes IDs, même valeur de
+  setup key, et aucune écriture distante ensuite.
+- **Écart au kit** : une cible de setup key peut nommer sa clé de Secret
+  (`key`, `NB_SETUP_KEY` par défaut ; weebo5 utilise
+  `KUBERNETES_SETUP_KEY`). C'est une surcouche de l'opérateur, puisque le
+  `SecretTarget` du kit n'a pas de champ `key`.
 
 ## Sécurité
 
@@ -586,7 +646,7 @@ retirée (`terraform state rm` puis suppression du `.tf`) qu'une fois le CR
 | 2a — Groupes | `NetbirdGroup` × 6 (`exit-node-base`, `exit-node-user`, `home-assistant`, `lab`, `rift-ci`, `rift-s3`) en `import-pending` ; `weebo_admin`/`weebo_user` restent `external` (D4) | `group.tf` réduit aux `data` |
 | 2b — Réglages | `NetbirdAccountSettings` (`networkRange: 100.64.0.0/16`, `dnsDomain: batleforc.int`, JWT groups), `NetbirdIdentityProvider` « Batleforc SSO » (`clientSecretRef` → ExternalSecret `vpn-auth`) | `main.tf` et `idp.tf` sans ressource NetBird |
 | 2c — Setup keys | 5 clés reprises **sans rotation** : l'importer pose l'owner sur les chemins Vault existants, et le préfixe est vérifié (D14, D27). Aucun redémarrage, et le secret GitHub de rift-ci ne bouge pas. | plus aucun `vault_kv_secret_v2` |
-| 2d — Policies, routes, DNS, réseau | 6 `NetbirdPolicy`, ~20 `NetbirdRoute`, 2 `NetbirdNameserverGroup`, 1 `NetbirdNetwork` (rift-s3) | `terra-map/` vide |
+| 2d — Policies, routes, DNS, réseau | 5 `NetbirdPolicy`, 16 `NetbirdRoute` (avec `keepRoute: true`, le défaut du provider), 2 `NetbirdNameserverGroup`, 1 `NetbirdNetwork` (rift-s3) | `terra-map/` vide |
 | 2e — Fin de Terraform | Suppression de l'Application `terra-vpn`, du Job, du PVC, de `TERRAFORM_TOKEN` (PAT révoqué) | |
 | 3 — Exit nodes (v0.3) | `NetbirdRoutingPeer` pour `exit-node-base` et `exit-node-user`, en parallèle du chart, puis bascule ; netpol du chart reprise dans `networkPolicy` | chart `netbird-exit-node` retiré |
 | 4a — Mode géré, à blanc (v0.4) | Instance gérée neuve sur un cluster de test (envtest/kind, puis le lab weebo-si) : bootstrap, IdP Authentik, mêmes CR que weebo5 | Bootstrap reproductible prouvé |
@@ -634,14 +694,16 @@ Retour arrière : jusqu'à 2e, réappliquer le `.tf` et faire un
 
 | # | Question |
 | --- | --- |
-| Q1 | `server.auth.owner` dans `config.yaml` crée-t-il aussi le compte, et peut-il remplacer `/api/setup` (plus simple, mais sans PAT) ? Le spike tranche. |
-| Q2 | Code HTTP exact du rate limiting (429 supposé), et `client_secret` d'un IdP réellement non relu ? |
+| Q1 | **Tranchée (spike)** : non. `server.auth.owner` désactive `/api/setup` et ne donne aucun PAT. Le bootstrap du mode géré garde `/api/setup` avec `create_pat` (D17, D18). |
+| Q2 | **Tranchée (spike)** : `429` sans `Retry-After` (backoff de l'opérateur). `User-Agent: terraform-provider-netbird` est exempté ; l'opérateur ne l'utilise pas. Le `client_secret` d'un IdP n'est jamais relu, et un `PUT` sans lui le conserve : on compare un hash gardé en status. |
 | Q3 | Postgres (CNPG) ou SQLite pour weebo5 en mode géré ? SQLite suffit à une réplique, mais Postgres reprend les sauvegardes existantes. |
 | Q4 | Faut-il convertir les routes CIDR internes (lab, DNS) en Networks après la migration (D23) ? |
 | Q5 | La `NetbirdNamespacePolicy` doit-elle aussi borner les CIDR des routes et des ressources par namespace (dimension `networks`) ? |
 | Q6 | Le lab weebo-si (`2.helm/netbird-exit-node`) passe-t-il par le même opérateur, sur la même instance ? |
 | Q7 | Lien Authentik → NetBird (un groupe Authentik donne un `NetbirdGroup` attendu) : brique de liaison (RFC 0002) ou rien, la propagation JWT suffisant ? |
 | Q8 | L'Agent Network et le reverse proxy sont-ils complets en self-hosted (non marqués `x-cloud-only`, mais le tag de l'Agent Network n'est pas déclaré dans la spec) ? |
+| Q9 | Après un import, une annotation `import-pending` remise par Argo CD remet le CR en pause. L'opérateur doit-il l'ignorer dès que `status.remoteId` existe, avec un Event d'avertissement ? (proposé : oui) |
+| Q10 | L'importer joint Vault depuis l'extérieur avec un token de ServiceAccount (`--vault-jwt-file`, `kubectl create token …`). Suffisant pour une migration ponctuelle, ou faut-il un Job dans le cluster ? (proposé : le CLI suffit pour weebo5) |
 
 ## Travaux futurs
 
@@ -654,20 +716,30 @@ Retour arrière : jusqu'à 2e, réappliquer le `.tf` et faire un
 
 ## Plan d'implémentation
 
-1. **Phase 0** (spike, ~1 semaine) : client `netbird-client`, tests de
-   contrat sur l'image `0.84.1` (wiremock + un test live sous Taskfile),
-   table d'import de weebo5, Q1 et Q2.
-2. **v0.1.0** : rendu du template, kinds v0.1 (Group, SetupKey, Policy,
-   Route, NameserverGroup, Network, AccountSettings, IdentityProvider),
-   instance externe, rotation du PAT, policy, webhook, docs. Puis phases 1
-   et 2a à 2b sur weebo5.
-3. **v0.2.0** : importer, PostureCheck, DnsZone, User, ServiceUser,
-   AccessToken, PeerSettings, déclencheur d'audit. Puis phases 2c à 2e.
-4. **v0.3.0** : `NetbirdRoutingPeer`. Puis phase 3.
-5. **v0.4.0** : mode géré (rendu, clés, bootstrap, adoption, upgrade).
-   Puis phases 4a et 4b.
-6. **v0.5.0** : `NetbirdProxyDomain`, `NetbirdProxyService`, proxy tokens.
-7. **v0.6.0** : `NetbirdAgentNetwork*`, si Q8 le confirme.
+Les versions v0.2.0 et v0.3.0 sont parties sur d'autres changements que
+ceux prévus au départ. Les lots restants n'ont donc plus de numéro.
+Ailleurs dans cette RFC, les étiquettes d'origine désignent ces lots : v0.2
+(kinds restants), v0.3 (routing peers), v0.4 (mode géré), v0.5 et v0.6
+(reverse proxy, Agent Network).
+
+1. **Phase 0** (spike) : client `netbird-client`, tests de contrat, Q1 et
+   Q2. *Fait.*
+2. **Premier périmètre** : kinds Group, SetupKey, Policy, Route,
+   NameserverGroup, Network, AccountSettings, IdentityProvider ; instance
+   externe, rotation du PAT, policy, webhook, docs, importer. *Publié* :
+   v0.1.0 (2026-12-04), v0.2.0 (2026-12-07, une règle `Deny` vise aussi le
+   nom NetBird d'un groupe), v0.3.0 (2026-12-14, NetBird 0.85).
+3. **Phases 1 à 2e sur weebo5** : les CR, la policy Vault et la procédure
+   sont écrits (`1.argo/netbird`, désactivés par défaut). Répétition locale
+   du 2026-12-14, à partir du Terraform de weebo5 : 37 objets repris,
+   tous `Ready`, NetBird et Vault inchangés. *Reste à lancer.*
+4. **Kinds restants** : PostureCheck, DnsZone, User, ServiceUser,
+   AccessToken, PeerSettings, déclencheur d'audit.
+5. **Routing peers** : `NetbirdRoutingPeer`. Puis phase 3.
+6. **Mode géré** (rendu, clés, bootstrap, adoption, upgrade). Puis phases
+   4a et 4b.
+7. **Plus tard** : `NetbirdProxyDomain`, `NetbirdProxyService`, proxy
+   tokens ; `NetbirdAgentNetwork*`, si Q8 le confirme.
 8. `Implemented` quand les critères de *Une fois en place* sont vérifiés
    sur weebo5.
 
@@ -693,3 +765,5 @@ Retour arrière : jusqu'à 2e, réappliquer le `.tf` et faire un
 
 - 2026-12-04 : création (Draft).
 - 2026-12-04 : `lab-machine.tf` hors kustomization (pas de doublon) ; import des setup keys sans rotation (D14, D26, D27) ; section *La clé de chiffrement* ; correspondance complète avec le provider Terraform v0.0.11 (reverse proxy v0.5, Agent Network v0.6).
+- 2026-12-04 : résultats du spike et de l'implémentation v0.1.0. Section *Constats du spike* ; Q1 et Q2 tranchées ; D3, D10, D11 et D14 précisées (D14 s'appuie sur le kit v0.36.0) ; codes de raison ajoutés ; importer avancé en v0.1.0 ; Q9 et Q10 ouvertes ; base passée au kit v0.36.0.
+- 2026-12-14 : weebo-netbird v0.3.0 publié (NetBird 0.84 et 0.85) ; statut, releases et plan d'implémentation remis à jour, les lots restants n'ont plus de numéro de version ; migration de weebo5 écrite et répétée en local, comptes de la phase 2d corrigés (5 policies, 16 routes).
